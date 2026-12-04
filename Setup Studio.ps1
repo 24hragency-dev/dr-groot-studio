@@ -53,5 +53,6 @@ if(!(Test-Path -LiteralPath $envFile)){
   $token=$null
  }
 }
+try{& (Join-Path $PSScriptRoot 'Enable Auto Start.ps1')}catch{Write-Warning ('Automatic startup could not be registered: '+$_.Exception.Message+'. Run Enable Auto Start.cmd after setup.')}
 Write-Host 'Software setup finished. Read HOW TO USE.html. Share only the clean ZIP, never your configured folder.' -ForegroundColor Green
 if(Test-Path -LiteralPath $envFile){$start=Read-Host 'Press Enter to start Studio now, or type LATER';if(!$start.Trim()){& (Join-Path $PSScriptRoot 'Start Studio.ps1')}}else{Write-Host 'Still needed: your Telegram bot. Rerun Setup Studio.cmd to connect it before starting the full worker.'}

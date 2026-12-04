@@ -15,8 +15,14 @@ if(!$Rollback){if(!$StageFolder){$StageFolder=Read-Host 'Paste the verified stag
 if(!$Confirmed -and (Read-Host 'Type UPDATE to stop the app and replace code, preserving accounts and videos') -cne 'UPDATE'){exit}
 Start-Sleep -Seconds 2
 & (Join-Path $root 'Stop Studio.ps1')
+if($Rollback -and (Test-Path -LiteralPath (Join-Path $root 'Enable Auto Start.ps1'))){& (Join-Path $root 'Enable Auto Start.ps1') -Disable}
 if($Rollback){& $config.node (Join-Path $root 'apply-code-update.mjs') --rollback}else{& $config.node (Join-Path $root 'apply-code-update.mjs') $stage}
 if($LASTEXITCODE -ne 0){throw 'Update failed. Previous code was restored when copying had begun. Read the error above and start the app again.'}
+if(!$Rollback -and (Test-Path -LiteralPath (Join-Path $root 'Enable Auto Start.ps1'))){
+ $preferences=Join-Path $root 'work\startup-preferences.json'
+ $enable=!(Test-Path -LiteralPath $preferences) -or (Get-Content -LiteralPath $preferences -Raw|ConvertFrom-Json).enabled -eq $true
+ if($enable){try{& (Join-Path $root 'Enable Auto Start.ps1')}catch{Write-Warning ('Startup registration failed: '+$_.Exception.Message+'. Run Enable Auto Start.cmd to repair.')}}
+}
 if($Restart){try{& (Join-Path $root 'Start Studio.ps1') -Background}catch{if(!$Rollback){& $config.node (Join-Path $root 'apply-code-update.mjs') --rollback};throw 'Startup failed after update. Previous code was restored. Run Start Studio.cmd and inspect the logs.'}}
 Write-Host 'Finished. Settings, accounts and videos were preserved.'
 

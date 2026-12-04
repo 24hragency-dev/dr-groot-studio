@@ -31,6 +31,8 @@ jobs:
           "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
       - name: Check source and updater
         run: node tests/distribution.mjs
+      - name: Test Windows startup and recovery
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/reboot.ps1
       - name: Build clean ZIP
         run: python tools/distribution/release_bundle.py
       - name: Build EXE
@@ -47,4 +49,4 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ env.RELEASE_VERSION }}" dist/DR-Groot-Studio-Windows.zip dist/DR-Groot-Studio-Setup.exe dist/DR-Groot-Studio-Windows.sha256.txt dist/DR-Groot-Studio-Setup.sha256.txt --title "DR Groot Studio ${{ env.RELEASE_VERSION }}" --generate-notes
+        run: gh release create "v${{ env.RELEASE_VERSION }}" dist/DR-Groot-Studio-Windows.zip dist/DR-Groot-Studio-Setup.exe dist/DR-Groot-Studio-Windows.sha256.txt dist/DR-Groot-Studio-Setup.sha256.txt --title "DR Groot Studio ${{ env.RELEASE_VERSION }}" --notes-file README.md
