@@ -1,0 +1,17 @@
+config/
+work/
+outputs/
+dist/
+runtimes/
+downloads/
+backups/
+node_modules/
+studio.config.json
+*.enc
+*.env
+*.log
+local_video_pipeline/*.json
+local_video_pipeline/jobs/
+local_video_pipeline/previews/
+local_video_pipeline/versions/
+local_video_pipeline/inbox/

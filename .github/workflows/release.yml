@@ -1,0 +1,48 @@
+name: Build Windows release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable version, for example 1.1.1'
+        required: true
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Set release version and repository
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $version = if ($env:INPUT_VERSION) { $env:INPUT_VERSION } else { $env:GITHUB_REF_NAME -replace '^v','' }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          @{repository=$env:GITHUB_REPOSITORY; version=$version; channel='stable'} | ConvertTo-Json | Set-Content release-channel.json -Encoding utf8
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Check source and updater
+        run: node tests/distribution.mjs
+      - name: Build clean ZIP
+        run: python tools/distribution/release_bundle.py
+      - name: Build EXE
+        shell: pwsh
+        run: |
+          $zip = (Resolve-Path dist/DR-Groot-Studio-Windows.zip).Path
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          (Get-Content tools/distribution/StudioSetup.cs -Raw).Replace('PAYLOAD_HASH',$hash) | Set-Content dist/StudioSetup.cs -Encoding utf8
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /out:dist/DR-Groot-Studio-Setup.exe "/resource:$zip,StudioPayload.zip" dist/StudioSetup.cs
+          if ($LASTEXITCODE -ne 0) { throw 'EXE compilation failed' }
+          ((Get-FileHash dist/DR-Groot-Studio-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()+'  DR-Groot-Studio-Setup.exe') | Set-Content dist/DR-Groot-Studio-Setup.sha256.txt
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ env.RELEASE_VERSION }}" dist/DR-Groot-Studio-Windows.zip dist/DR-Groot-Studio-Setup.exe dist/DR-Groot-Studio-Windows.sha256.txt dist/DR-Groot-Studio-Setup.sha256.txt --title "DR Groot Studio ${{ env.RELEASE_VERSION }}" --generate-notes

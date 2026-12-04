@@ -1,0 +1,71 @@
+import {createPublishGuard} from './publish_guard.mjs';
+import fs from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
+import path from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
+import {mutateJson,readJson} from './studio_store.mjs';
+import {createVault} from './social_accounts.mjs';
+
+// API upload state stays in the encrypted vault. Public records never contain tokens or signed upload URLs.
+export function createPublishing({folder,vault=createVault(folder),fetchImpl=fetch}){
+  const file=path.join(folder,'publishing-records.json'),guard=createPublishGuard(folder);
+  const records=()=>readJson(file,[]);
+  const update=(id,patch)=>mutateJson(file,[],items=>{const item=items.find(p=>p.id===id);if(!item)throw new Error('Publishing record not found');Object.assign(item,patch,{updatedAt:new Date().toISOString()});return structuredClone(item);});
+  const digest=async file=>{const h=createHash('sha256');for await(const b of createReadStream(file))h.update(b);return h.digest('hex');};
+  async function request(url,options={},token=''){
+    const r=await fetchImpl(url,{signal:AbortSignal.timeout(120000),...options});let data={};try{data=await r.json();}catch{}
+    if(!r.ok||(data.error?.code&&data.error.code!=='ok')){let error=String(data.error_description||data.error?.message||data.message||`Platform returned HTTP ${r.status}`);if(token)error=error.replaceAll(token,'[hidden]');throw new Error(error.slice(0,300));}return {r,data};
+  }
+  async function account(platform){
+    const data=await vault.read(),a=data.accounts?.[platform],app=data.apps?.[platform];if(!a?.accessToken)throw new Error(`Connect ${platform} in Accounts before publishing.`);
+    if(a.expiresAt&&Date.parse(a.expiresAt)<Date.now()+60000){
+      if(!a.refreshToken||!app)throw new Error(`Reconnect ${platform}: its authorization has expired.`);
+      let url,body;if(platform==='youtube'){url='https://oauth2.googleapis.com/token';body={client_id:app.clientId,client_secret:app.clientSecret,refresh_token:a.refreshToken,grant_type:'refresh_token'};}
+      else if(platform==='tiktok'){url='https://open.tiktokapis.com/v2/oauth/token/';body={client_key:app.clientId,client_secret:app.clientSecret,refresh_token:a.refreshToken,grant_type:'refresh_token'};}
+      else throw new Error('Reconnect Facebook to refresh Page authorization.');
+      const {data:t}=await request(url,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)},a.accessToken);if(!t.access_token)throw new Error('Reconnect this account: token refresh failed');a.accessToken=t.access_token;a.refreshToken=t.refresh_token||a.refreshToken;a.expiresAt=new Date(Date.now()+(Number(t.expires_in)||3600)*1000).toISOString();await vault.update(d=>{d.accounts[platform]=a;});
+    }
+    return a;
+  }
+  async function destinations(){const data=await vault.read();return ['youtube','tiktok','facebook'].map(id=>({id,connected:!!data.accounts?.[id]?.accessToken,name:data.accounts?.[id]?.name||'',needsPage:id==='facebook'&&!data.accounts?.[id]?.pageId}));}
+  async function enqueue(job,{platform,privacy='private',at=null,confirmed=false}={}){
+    if((await readJson(path.join(folder,'studio-data.json'),{publishingMode:'api'})).publishingMode==='buffer')throw new Error('Buffer publishing is selected. Open the Buffer publishing pack instead of the developer API.');if(!['youtube','tiktok','facebook'].includes(platform))throw new Error('Choose YouTube, TikTok or Facebook');
+    if(!confirmed)throw new Error('Review the final video, destination and caption before confirming publishing');
+    if(job.status!=='approved'||!job.final||!job.qualityReport?.pass)throw new Error('Approve a quality-checked final video first');
+    if(!job.generatedDescription?.trim())throw new Error('Add a description before publishing');
+    const a=await account(platform);if(platform==='facebook'&&privacy!=='public')throw new Error('Facebook Page Reels are public. Choose Public explicitly before confirming.');if(platform==='facebook'&&!a.pageId)throw new Error('Select a Facebook Page in Accounts first');
+    if(at&&(!Number.isFinite(Date.parse(at))||Date.parse(at)<Date.now()))throw new Error('Choose a future posting time');
+    const contentHash=await digest(job.final);const fingerprint=createHash('sha256').update(platform+':'+(a.channelId||a.openId||a.pageId||a.name)+':'+contentHash).digest('hex');
+    return mutateJson(file,[],items=>{const existing=items.find(p=>p.platform===platform&&(p.jobId===job.id||p.contentHash===contentHash||p.fingerprint===fingerprint)&&(!['cancelled'].includes(p.status)||p.externalId||p.attempts>0));if(existing){if(existing.jobId===job.id&&existing.approvedAt!==job.approvedAt&&!existing.attempts&&!existing.externalId){Object.assign(existing,{file:job.final,fingerprint,contentHash,approvedAt:job.approvedAt,description:job.generatedDescription,hashtags:job.generatedHashtags||[],status:at?'scheduled':'queued',at:at?new Date(at).toISOString():null,error:null});}return {duplicate:true,record:existing};}const record={id:randomUUID(),jobId:job.id,platform,privacy:['public','unlisted','private'].includes(privacy)?privacy:'private',at:at?new Date(at).toISOString():null,status:at?'scheduled':'queued',file:job.final,fingerprint,contentHash,description:job.generatedDescription,hashtags:job.generatedHashtags||[],createdAt:new Date().toISOString(),approvedAt:job.approvedAt,confirmed:true,attempts:0};items.push(record);return {record,duplicate:false};});
+  }
+  async function session(id,patch){if(patch)await vault.update(data=>{data.uploadSessions??={};data.uploadSessions[id]={...(data.uploadSessions[id]||{}),...patch};});return (await vault.read()).uploadSessions?.[id]||{};}
+  const safeUrl=(value,domain)=>{const u=new URL(value);if(u.protocol!=='https:'||!(u.hostname===domain||u.hostname.endsWith('.'+domain)))throw new Error('Platform returned an unexpected upload destination');return u.href;};
+  async function youtube(p,a){
+    const size=(await fs.stat(p.file)).size;let s=await session(p.id);const headers={authorization:'Bearer '+a.accessToken};
+    if(!s.url){const r=await fetchImpl('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',{method:'POST',signal:AbortSignal.timeout(30000),headers:{...headers,'content-type':'application/json','x-upload-content-type':'video/mp4','x-upload-content-length':String(size)},body:JSON.stringify({snippet:{title:p.description.slice(0,95),description:[p.description,p.hashtags.join(' ')].join('\n\n'),categoryId:'20'},status:{privacyStatus:p.privacy,selfDeclaredMadeForKids:false}})});if(!r.ok)throw new Error(`YouTube upload authorization failed (${r.status}); reconnect your account.`);s={url:safeUrl(r.headers.get('location'),'googleapis.com')};await session(p.id,s);}
+    let offset=0;if(p.attempts>1){const r=await fetchImpl(s.url,{method:'PUT',signal:AbortSignal.timeout(30000),headers:{...headers,'content-length':'0','content-range':`bytes */${size}`}});if(r.ok){const d=await r.json();if(d.id)return {status:'published',externalId:d.id,url:'https://youtu.be/'+d.id};}if(r.status!==308)throw new Error('YouTube resumable session cannot be resumed. Check YouTube Studio before starting another upload.');offset=Number(r.headers.get('range')?.match(/-(\d+)$/)?.[1]??-1)+1;}
+    const r=await fetchImpl(s.url,{method:'PUT',signal:AbortSignal.timeout(1800000),headers:{...headers,'content-type':'video/mp4','content-length':String(size-offset),'content-range':`bytes ${offset}-${size-1}/${size}`},body:createReadStream(p.file,{start:offset}),duplex:'half'});const d=await r.json();if(!r.ok||!d.id)throw new Error('YouTube upload did not finish. Retry this record to resume the same upload.');return {status:'published',externalId:d.id,url:'https://youtu.be/'+d.id};
+  }
+  async function tiktok(p,a){
+    // TikTok draft upload avoids inventing creator privacy options; final posting is approved in TikTok.
+    let s=await session(p.id);const headers={authorization:'Bearer '+a.accessToken,'content-type':'application/json'};
+    if(s.publishId){const {data}=await request('https://open.tiktokapis.com/v2/post/publish/status/fetch/',{method:'POST',headers,body:JSON.stringify({publish_id:s.publishId})},a.accessToken);const status=data.data?.status;if(status==='PUBLISH_COMPLETE')return {status:'published',externalId:s.publishId,url:null};if(['SEND_TO_USER_INBOX','PUBLISHING','PROCESSING_UPLOAD','PROCESSING_DOWNLOAD'].includes(status))return {status:'draft_ready',externalId:s.publishId,note:'Open TikTok inbox to review and complete posting.'};throw new Error('TikTok upload state is uncertain. Check TikTok inbox before retrying; a duplicate upload will not be started.');}
+    const size=(await fs.stat(p.file)).size,chunk=Math.min(size,10*1024*1024),count=Math.max(1,Math.floor(size/chunk));
+    const {data}=await request('https://open.tiktokapis.com/v2/post/publish/inbox/video/init/',{method:'POST',headers,body:JSON.stringify({source_info:{source:'FILE_UPLOAD',video_size:size,chunk_size:chunk,total_chunk_count:count}})},a.accessToken);
+    s={publishId:data.data?.publish_id,url:safeUrl(data.data?.upload_url,'tiktokapis.com')};if(!s.publishId)throw new Error('TikTok did not return an upload identifier');await session(p.id,s);
+    const handle=await fs.open(p.file,'r');try{for(let i=0;i<count;i++){const start=i*chunk,end=i===count-1?size:Math.min(size,start+chunk),buffer=Buffer.alloc(end-start);await handle.read(buffer,0,buffer.length,start);const r=await fetchImpl(s.url,{method:'PUT',signal:AbortSignal.timeout(180000),headers:{'content-type':'video/mp4','content-length':String(buffer.length),'content-range':`bytes ${start}-${end-1}/${size}`},body:buffer});if(!r.ok)throw new Error(`TikTok transfer interrupted (${r.status}); check the existing draft before retrying.`);await update(p.id,{percent:Math.round(end/size*100)});}}finally{await handle.close();}
+    return {status:'draft_ready',externalId:s.publishId,note:'Video sent to TikTok drafts/inbox. Copy the prepared caption and review in TikTok before posting.'};
+  }
+  async function facebook(p,a){
+    const page=(a.pages||[]).find(x=>x.id===a.pageId);if(!page?.accessToken)throw new Error('Reconnect Facebook and select a Page with publishing permission');const token=page.accessToken,base='https://graph.facebook.com/v27.0/'+a.pageId+'/video_reels';
+    let s=await session(p.id);if(s.videoId)throw new Error('A Facebook upload session already exists. Check the Page for this video before retrying; automatic duplicate posting is blocked.');
+    const {data}=await request(base,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({upload_phase:'start'})},token);s={videoId:data.video_id,url:safeUrl(data.upload_url,'facebook.com')};if(!s.videoId)throw new Error('Facebook did not return an upload identifier');await session(p.id,s);
+    const size=(await fs.stat(p.file)).size;await request(s.url,{method:'POST',headers:{authorization:'OAuth '+token,offset:'0',file_size:String(size),'content-type':'application/octet-stream'},body:createReadStream(p.file),duplex:'half',signal:AbortSignal.timeout(1800000)},token);
+    await request(base,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({upload_phase:'finish',video_id:s.videoId,video_state:'PUBLISHED',description:[p.description,p.hashtags.join(' ')].join('\n\n')})},token);return {status:'submitted',externalId:s.videoId,url:'https://www.facebook.com/reel/'+s.videoId,note:'Facebook accepted the publishing request; processing may still be underway.'};
+  }
+  let busy=false;
+  async function processOne({jobById,notify=async()=>{}}){if(busy||(await readJson(path.join(folder,'studio-data.json'),{publishingMode:'api'})).publishingMode==='buffer')return;busy=true;let p;const heartbeat=setInterval(()=>{if(p)notify(p,'Still working: Uploading to '+p.platform+' — '+p.id).catch(()=>{});},60000);try{p=await mutateJson(file,[],items=>{const item=items.find(p=>p.status==='queued'||p.status==='scheduled'&&Date.parse(p.at)<=Date.now());if(!item)return;item.status='uploading';item.attempts++;return structuredClone(item);});if(!p)return;const job=await jobById(p.jobId);if(!job||job.status!=='approved'||job.final!==p.file||job.approvedAt!==p.approvedAt)throw new Error('This approval is stale. Review and approve the latest video before posting.');if((await digest(p.file))!==p.contentHash)throw new Error('Approved video bytes changed. Approve a fresh final export before posting.');const a=await account(p.platform);await notify(p,'Uploading approved video to '+p.platform);await guard.claim({owner:`api:${p.id}`,recordId:p.id,jobId:p.jobId,hash:p.contentHash,platform:p.platform},{resume:p.platform==='youtube'&&!!(await session(p.id)).url});const result=await ({youtube,tiktok,facebook}[p.platform])(p,a);await guard.finish(`api:${p.id}`,'submitted');await update(p.id,{...result,completedAt:new Date().toISOString()});await notify(p,result.note||`Published to ${p.platform}: ${result.url||result.externalId}`);}catch(e){if(p){if(!e.duplicate)await guard.finish(`api:${p.id}`,'uncertain');await update(p.id,{status:e.duplicate?'duplicate_blocked':'failed',error:e.message});await notify(p,'Publishing stopped: '+e.message);}}finally{clearInterval(heartbeat);busy=false;}}
+  async function change(id,action){return mutateJson(file,[],items=>{const p=items.find(p=>p.id===id);if(!p)throw new Error('Publishing record not found');if(action==='cancel'&&['queued','scheduled','failed'].includes(p.status))p.status='cancelled';else if(action==='retry'&&p.status==='failed'&&p.platform==='youtube'){p.status='queued';p.error=null;}else throw new Error('This action is not safe for the current publishing state');return p;});}
+  async function recover(){return mutateJson(file,[],items=>{for(const p of items)if(p.status==='uploading'){p.status='failed';p.error='Worker restarted during upload. Check destination status before retrying. YouTube can resume the existing session.';}});}
+  return {records,enqueue,destinations,processOne,change,recover};
+}

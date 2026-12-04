@@ -1,0 +1,50 @@
+{
+  "checkedAt": "2026-11-23T09:27:34.863Z",
+  "platform": "win32-x64",
+  "assets": {
+    "node": {
+      "version": "24.22.3",
+      "url": "https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip",
+      "sha256": "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f",
+      "bytes": 0
+    },
+    "python": {
+      "version": "3.13.16",
+      "url": "https://www.python.org/ftp/python/3.13.16/python-3.13.16-amd64.exe",
+      "sha256": "fb4f9f5d438b2396da0086dc70b935c530cb578e37adc6d354f7ad2037fee83b",
+      "bytes": 29935584
+    },
+    "dub": {
+      "version": "v4.6.1",
+      "url": "https://github.com/timoncool/dub-studio/releases/download/v4.6.1/Dub-Studio-4.6.1-portable-windows-x64.zip",
+      "sha256": "e27a5bf6173418ddbfb6ef9483150d3136158254701840718dc3ac2e0c4ee02c",
+      "bytes": 50729590
+    },
+    "ollama": {
+      "version": "v0.40.17",
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.17/ollama-windows-amd64.zip",
+      "sha256": "3dd80f6e3a9699f2eadf4ac418f00529cee594df9557541806eda1f1f3f5588a",
+      "bytes": 1618522644
+    }
+  },
+  "pythonPackages": [
+    "numpy==2.5.5",
+    "Pillow==13.0.0",
+    "opencv-contrib-python-headless==5.1.0.95"
+  ],
+  "ollamaModels": [
+    "qwen3:8b",
+    "qwen3-vl:8b-instruct-q4_K_M"
+  ],
+  "voices": [
+    "EN_Male_arminas_bogusevicius",
+    "EN_Female_daisy_tennant"
+  ],
+  "sources": [
+    "https://nodejs.org/",
+    "https://www.python.org/",
+    "https://github.com/ollama/ollama",
+    "https://github.com/timoncool/dub-studio",
+    "https://pypi.org/"
+  ]
+}
