@@ -39,7 +39,9 @@ jobs:
           $zip = (Resolve-Path dist/DR-Groot-Studio-Windows.zip).Path
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           (Get-Content tools/distribution/StudioSetup.cs -Raw).Replace('PAYLOAD_HASH',$hash) | Set-Content dist/StudioSetup.cs -Encoding utf8
-          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /out:dist/DR-Groot-Studio-Setup.exe "/resource:$zip,StudioPayload.zip" dist/StudioSetup.cs
+          $sourcePath = (Resolve-Path dist/StudioSetup.cs).Path
+          $exePath = Join-Path (Resolve-Path dist).Path 'DR-Groot-Studio-Setup.exe'
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll "/out:$exePath" "/resource:$zip,StudioPayload.zip" $sourcePath
           if ($LASTEXITCODE -ne 0) { throw 'EXE compilation failed' }
           ((Get-FileHash dist/DR-Groot-Studio-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()+'  DR-Groot-Studio-Setup.exe') | Set-Content dist/DR-Groot-Studio-Setup.sha256.txt
       - name: Publish release
