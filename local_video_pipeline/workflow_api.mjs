@@ -1,3 +1,4 @@
+import {currentControlIssues} from './workflow_guidance.js';
 import path from 'node:path';import fs from 'node:fs/promises';import {readJson} from './studio_store.mjs';import {recoveryFor} from './job_recovery.js';
 export function repairAdvice(error=''){
  if(recoveryFor({error}).kind==='local_model')return recoveryFor({error}).advice;
@@ -10,7 +11,7 @@ export function repairAdvice(error=''){
  return 'Review the failed request and current preview before retrying. Originals are retained.';
 }
 export function repairItems(state){
- const rows=[],seen=new Set();for(const c of state.controls||[]){if(!['failed','needs_input','needs_review'].includes(c.status))continue;const job=state.jobs?.find(j=>j.id===c.jobId);if(!job)continue;const key=c.jobId+':'+c.action+':'+(c.payload?.file||'');if(seen.has(key))continue;seen.add(key);
+ const rows=[],seen=new Set();for(const c of currentControlIssues(state.controls||[])){if(!['failed','needs_input','needs_review'].includes(c.status))continue;const job=state.jobs?.find(j=>j.id===c.jobId);if(!job)continue;const key=c.jobId+':'+c.action+':'+(c.payload?.file||'');if(seen.has(key))continue;seen.add(key);
   const evidence=(job.editEvidence||[]).find(e=>e.requestId===c.id);if(c.status==='failed'&&evidence&&Date.parse(job.updatedAt||0)>Date.parse(c.completedAt||0)&&['waiting_for_approval','approved'].includes(job.status)&&job.previewVersion&&job.previewVersion!==evidence.beforeVersion)continue;
   const requestedVersion=c.payload?.basePreviewVersion??evidence?.beforeVersion;if(['needs_input','needs_review'].includes(c.status)&&requestedVersion!==undefined&&requestedVersion!==(job.previewVersion||0))continue;
   const error=c.error||c.result?.question||(c.status==='needs_review'?'Sample waiting for review':'Selection needs confirmation');rows.push({id:c.id,jobId:job.id,action:c.action,status:c.status,error,advice:repairAdvice(error),retryable:c.status==='failed'&&['rerender','apply_plan','quality_check','sample_preview','visual_instruction','voice_instruction','regenerate_metadata','make_covers','assistant_question','verify_edit_result'].includes(c.action)});

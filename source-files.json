@@ -131,6 +131,7 @@
   "local_video_pipeline/visual_quality.py",
   "local_video_pipeline/voice_scope.mjs",
   "local_video_pipeline/workflow_api.mjs",
+  "local_video_pipeline/workflow_guidance.js",
   "local_video_pipeline/workspace_helpers.js",
   "local_video_pipeline/workspace_plus.css",
   "local_video_pipeline/workspace_plus.js",

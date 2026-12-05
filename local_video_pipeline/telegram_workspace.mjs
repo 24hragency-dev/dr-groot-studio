@@ -1,20 +1,18 @@
+import {needsUserChoice,jobGuidance} from './workflow_guidance.js';
 import {recoveryAdvice} from './workspace_helpers.js';
 export const quickInstructions={male:'Replace only the narrator with a male voice. Keep game dialogue, music and sound effects.',female:'Replace only the narrator with a female voice. Keep game dialogue, music and sound effects.',subtitles:'Keep the original subtitles.'};
 export function workspaceKeyboard(jobId){return [
- [{text:'Progress & checklist',callback_data:`ux:status:${jobId}`},{text:'Watch preview',callback_data:`ux:preview:${jobId}`}],
- [{text:'Change voice',callback_data:`ux:voice:${jobId}`},{text:'Move logo',callback_data:`ux:logo:${jobId}`}],
- [{text:'Marked screenshot',callback_data:`ux:mark:${jobId}`},{text:'Undo last edit',callback_data:`ctl:undo:${jobId}`}],
- [{text:'Review & post',callback_data:`ux:review:${jobId}`},{text:'Description & tags',callback_data:`ux:caption:${jobId}`}],
- [{text:'Schedule posting',callback_data:`sch:open:${jobId}`},{text:'Finish & compare',callback_data:`fin:review:${jobId}`}],
- [{text:'More editing tools',callback_data:`ux:more:${jobId}`},{text:'Home',callback_data:'nav:home'}]
+ [{text:'Watch preview',callback_data:`ux:preview:${jobId}`},{text:'Make changes',callback_data:`tc:edit:${jobId}`}],
+ [{text:'Review & post',callback_data:`ux:review:${jobId}`},{text:'Progress',callback_data:`ux:status:${jobId}`}],
+ [{text:'Description & tags',callback_data:`ux:caption:${jobId}`},{text:'More options',callback_data:`ux:more:${jobId}`}]
 ];}
 export function workspaceStatus(job,controls=[],library={},posts=[]){
  if(!job)return 'No video selected. Send a video or use /jobs.';
  const busy=controls.find(c=>c.jobId===job.id&&c.status==='processing')||controls.find(c=>c.jobId===job.id&&c.status==='queued'),percent=Math.max(0,Math.min(100,Number(job.percent)||0));
- const status=({waiting_for_approval:'Ready for review',running:'Processing',approved:'Approved',failed:'Needs attention'})[job.status]||job.status;
+ const status=needsUserChoice(job)?'Your choice needed':({waiting_for_approval:'Ready for review',running:'Processing',approved:'Approved',failed:'Needs attention'})[job.status]||job.status;
  const rows=[`Video ${job.id}`,busy?`Edit request: ${busy.status} · ${busy.action.replaceAll('_',' ')}`:`${status} · ${job.stage||''}`];
  if(job.status==='running')rows.push('█'.repeat(Math.round(percent/10))+'░'.repeat(10-Math.round(percent/10))+` ${percent}%`);
- if(job.error)rows.push(recoveryAdvice(job.error).message,recoveryAdvice(job.error).next,`Error: ${job.error}`);
+ if(job.error){const g=jobGuidance(job);rows.push(g.message);if(!g.choice)rows.push('Details are available in the video’s recovery panel.');}
  if(job.qualityReport)rows.push('File checks: '+(job.qualityReport.pass?'passed':'need attention')+' · Check appearance and sound yourself.');
  const evidence=(job.editEvidence||[]).filter(e=>e.expectedRenderedChange).slice(-4).reverse();
  if(evidence.length){rows.push('\nRecent edits');for(const e of evidence){const checked=library.editReviews?.[e.id]?.version===(job.previewVersion||0)&&e.afterVersion===(job.previewVersion||0);rows.push(`${e.applied?'✓ Applied':e.status==='needs_review'?'◐ Sample needs review':e.status==='failed'?'✗ Failed':'○ '+e.status} · ${String(e.requested&&e.requested!=='{}'?e.requested:e.action).slice(0,110)}${checked?' · Reviewed':''}`);}}

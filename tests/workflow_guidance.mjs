@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {needsUserChoice,jobGuidance,currentControlIssues} from '../local_video_pipeline/workflow_guidance.js';
+import {clipStatus,issueFor} from '../local_video_pipeline/redesign_model.js';
+import {workspaceKeyboard,workspaceStatus} from '../local_video_pipeline/telegram_workspace.mjs';
+const job={id:'narration',status:'failed',error:'No narrator was identified confidently. Select the narration lines or speaker on the dashboard; game audio is preserved.'};
+assert(needsUserChoice(job));assert.equal(jobGuidance(job).kind,'narration');assert.equal(issueFor(job,{}).pane,'narrator');assert.equal(clipStatus(job,{}).label,'Your choice needed');assert.match(workspaceStatus(job),/Your choice needed/);assert(!workspaceStatus(job).includes('Error:'));
+assert(!needsUserChoice({...job,error:'ECONNREFUSED 127.0.0.1'}));assert.equal(jobGuidance({...job,error:'yt-dlp: Cannot parse data'}).kind,'download');
+console.log('PASS narration choices are distinguished from technical failures; unreadable source links have an upload route');
+const failed={id:'old',jobId:'one',action:'retry_processing',status:'failed',completedAt:'2026-12-04T01:00:00Z'},complete={...failed,id:'new',status:'complete',completedAt:'2026-12-04T02:00:00Z'},other={...failed,id:'other',jobId:'two'};
+assert.deepEqual(currentControlIssues([failed,complete,other]),[other]);assert.deepEqual(currentControlIssues([failed,{...complete,action:'approve'}]),[failed]);assert.deepEqual(currentControlIssues([failed,{...complete,completedAt:'2026-12-03'}]),[failed]);
+console.log('PASS recovered requests disappear from current issues while unrelated and newer failures remain visible');
+const keyboard=workspaceKeyboard('fixture');assert.equal(keyboard.flat().length,6);for(const expected of ['ux:preview:fixture','tc:edit:fixture','ux:review:fixture','ux:more:fixture'])assert(keyboard.flat().some(b=>b.callback_data===expected));
+console.log('PASS Telegram everyday menu has six clear actions with a route to additional tools');
