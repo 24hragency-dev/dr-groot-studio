@@ -93,7 +93,8 @@ async function jobDetail(id) {
   if (!job) return null;
   const finalName = job.final&&path.dirname(path.resolve(job.final))===path.resolve(OUTPUTS)?path.basename(job.final):`final-${id}.mp4`;
   const finalExists = job.status==='approved' && await fs.stat(path.join(OUTPUTS, finalName)).then(() => true).catch(() => false);
-  return {...job,telemetry:telemetry(job,state.jobs||[]), sourceUrl:`/media/job/${encodeURIComponent(id)}/source`, previewUrl:`/media/job/${encodeURIComponent(id)}/preview`, finalUrl:finalExists ? `/media/output/${encodeURIComponent(finalName)}` : (job.preview ? `/media/job/${encodeURIComponent(id)}/preview` : null)};
+  const previewExists=!!job.preview&&await fs.stat(path.join(PREVIEWS,`preview-${id}.mp4`)).then(s=>s.isFile()&&s.size>0).catch(()=>false),sourceExists=await fs.stat(path.join(JOBS,id,'source.mp4')).then(s=>s.isFile()&&s.size>0).catch(()=>false);
+  return {...job,telemetry:telemetry(job,state.jobs||[]), sourceUrl:sourceExists?`/media/job/${encodeURIComponent(id)}/source`:null, previewUrl:previewExists?`/media/job/${encodeURIComponent(id)}/preview`:null, finalUrl:finalExists ? `/media/output/${encodeURIComponent(finalName)}` : (previewExists ? `/media/job/${encodeURIComponent(id)}/preview` : null)};
 }
 
 async function serveFile(res, file, req) {
