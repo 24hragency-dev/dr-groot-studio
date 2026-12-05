@@ -39,6 +39,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Approval and posting tests failed" }
           node tests/workflow_guidance.mjs
           if ($LASTEXITCODE -ne 0) { throw "Workflow guidance tests failed" }
+          node tests/delivery_space.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Delivery space tests failed" }
       - name: Test Windows startup and recovery
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/reboot.ps1
       - name: Build clean ZIP
