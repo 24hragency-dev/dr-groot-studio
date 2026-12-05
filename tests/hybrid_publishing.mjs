@@ -14,7 +14,7 @@ const settings={publishingMode:'buffer',publishingRoutes:{youtube:'api'},library
 await atomicJson(path.join(folder,'studio-data.json'),settings);
 const channels=['instagram','tiktok','youtube'].map(service=>({service,id:'buffer-'+service,name:service}));
 await atomicJson(path.join(folder,'buffer-channels.json'),channels);
-const data={accounts:{youtube:{channelId:'channel-1',name:'Test channel',accessToken:'fake',expiresAt:new Date(Date.now()+86400000).toISOString()}},buffer:{apiKey:'fake-buffer'},cloudinary:{approvedOnly:true,cloudName:'fixture',apiKey:'12345',apiSecret:'fake-secret'},uploadSessions:{}};
+const data={accounts:{youtube:{channelId:'channel-1',name:'Test channel',accessToken:'fake',refreshToken:'fake-refresh',expiresAt:new Date(Date.now()+3600000).toISOString()}},apps:{youtube:{clientId:'fake-client'}},buffer:{apiKey:'fake-buffer'},cloudinary:{approvedOnly:true,cloudName:'fixture',apiKey:'12345',apiSecret:'fake-secret'},uploadSessions:{}};
 const vault={read:async()=>structuredClone(data),update:async fn=>fn(data)};
 const writes=[];
 const fetchImpl=async(url,options={})=>{

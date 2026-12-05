@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {scheduledDestinations,sortScheduledClips,scheduleMarkup,matchesFilter} from '../local_video_pipeline/redesign_model.js';
+const at=n=>new Date(Date.now()+n*3600000).toISOString();
+const rows=[{jobId:'later',scheduledAt:at(8),targets:[{service:'youtube',provider:'api',status:'scheduled'}]},{jobId:'early',scheduledAt:at(4),targets:[{service:'instagram',status:'published'},{service:'tiktok',status:'failed'},{service:'youtube',provider:'api',status:'scheduled'}]},{jobId:'done',scheduledAt:at(-5),targets:[{service:'youtube',status:'published'}]},{jobId:'overdue',scheduledAt:at(-2),targets:[{service:'youtube',status:'scheduled'}]},{jobId:'invalid',scheduledAt:'bad',targets:[{service:'youtube',status:'scheduled'}]}];
+assert.equal(scheduledDestinations('early',rows).length,1);
+assert.equal(scheduledDestinations('done',rows).length,0);
+assert.equal(scheduledDestinations('invalid',rows).length,0);
+assert(scheduledDestinations('overdue',rows)[0].overdue);
+assert.deepEqual(sortScheduledClips([{id:'later'},{id:'early'}],rows).map(j=>j.id),['early','later']);
+assert(matchesFilter({id:'early'},'scheduled',{bufferPosts:rows}));
+assert(!matchesFilter({id:'done'},'scheduled',{bufferPosts:rows}));
+assert(!matchesFilter({id:'early'},'scheduled',{bufferPosts:rows,library:{early:{trashedAt:at(-1)}}}));
+const html=scheduleMarkup('early',rows,'Australia/Sydney');assert(html.includes('datetime='));assert(html.includes('Direct'));assert(html.includes('YouTube'));
+assert(scheduleMarkup('overdue',rows).includes('Time passed - check posting status'));
+console.log('PASS scheduled queue uses real per-platform dates, soonest first, explicit timezone, partial failures, overdue states, invalid dates, posted exclusion and trash protection');

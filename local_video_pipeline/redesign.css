@@ -163,3 +163,11 @@ body[data-review-tab="edit"] #finishWorkspace[data-tool-selected="false"] [data-
 .retention-quick{display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:8px 0;font-size:.85rem}.retention-quick label{display:flex;gap:8px;align-items:center;min-height:44px}.retention-quick input{width:20px;height:20px;accent-color:#dfbd70}.retention-quick small{color:#b6b1a6}.retention-quick label:focus-within{outline:2px solid #dfbd70;outline-offset:4px}
 
 .redesign-job .control,.redesign-job .control label,.redesign-job .control form,.redesign-job .settings>*{min-width:0;max-width:100%;box-sizing:border-box}.redesign-job .control select,.redesign-job .control input:not([type=checkbox]),.redesign-job .control textarea{min-width:0;max-width:100%;box-sizing:border-box}.redesign-job .control select{width:100%}.redesign-job .secondary-workflow>summary{padding:12px;min-height:44px;box-sizing:border-box;cursor:pointer;color:#c6b68e}.redesign-job .secondary-workflow{border:1px solid #3a3b3e;border-radius:10px;margin:10px 0}.redesign-job .secondary-workflow>.control,.redesign-job .secondary-workflow>.social{margin:0;border:0}
+
+/* Scheduled queue keeps dates readable on narrow phones without hiding platform results. */
+.clip-schedule{margin-top:10px;padding:10px 12px;border:1px solid #6e603d;border-radius:10px;background:#c6a45b0a;min-width:0}
+.clip-schedule .schedule-heading{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:#cfb572;margin:0 0 7px}
+.clip-schedule p{margin:5px 0;line-height:1.4;overflow-wrap:anywhere}
+.clip-schedule b{font-size:.82rem;margin-right:8px}.clip-schedule time{font-size:.84rem;color:#f0e4c7}
+.clip-schedule small{display:block;color:#b9b6ae;font-size:.75rem}
+@media(max-width:600px){.clip-schedule{padding:8px}.clip-schedule time{display:block}.clip-schedule b{font-size:.79rem}}

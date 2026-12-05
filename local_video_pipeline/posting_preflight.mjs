@@ -95,12 +95,12 @@ export function createPostingPreflight({folder,vault=createVault(folder),channel
       // Buffer channel metadata may carry actual expiry/connection evidence.
       // A Buffer key or verifiedAt alone cannot prove downstream account health.
       const expires=timestamp(a.expiresAt),keyExpires=destinationMode==='buffer'?timestamp(secret?.expiresAt):null;
-      const checks=[];
+      const refreshable=destinationMode==='api'&&d.platform==='youtube'&&!!a.refreshToken&&!!credentials.apps?.youtube?.clientId;const refreshBeforeSlot=expires!==null&&expires>now&&expires<=Date.parse(slot?.at||iso(now))+60000&&refreshable;const checks=[];
       if (!(destinationMode==='buffer'?secret?.apiKey:a.accessToken)) checks.push({code:'not_configured',action:`Connect ${destinationMode==='buffer'?'Buffer':d.platform} in Accounts.`});
       if (a.connected===false) checks.push({code:'disconnected',action:`Reconnect ${d.platform} in ${destinationMode==='buffer'?'Buffer':'Accounts'}.`});
       if (destinationMode==='api'&&d.platform==='facebook'&&(!a.pageId||!a.pages?.some(p=>p.id===a.pageId&&p.accessToken))) checks.push({code:'page_required',action:'Select a Facebook Page with publishing authorization in Accounts.'});
       if (expires!==null && expires<=now) checks.push({code:'expired',action:`Refresh or reconnect ${d.platform} authorization, then run preflight again.`});
-      else if (expires!==null && expires<=Date.parse(slot?.at||iso(now))+60000) checks.push({code:'expires_before_slot',action:`Refresh ${d.platform} authorization before the posting slot, then run preflight again.`});
+      else if (expires!==null && expires<=Date.parse(slot?.at||iso(now))+60000&&!refreshBeforeSlot) checks.push({code:'expires_before_slot',action:`Refresh ${d.platform} authorization before the posting slot, then run preflight again.`});
       if (keyExpires!==null&&keyExpires<=now) checks.push({code:'buffer_key_expired',action:'Reconnect the expired Buffer API authorization.'});
       const holds=[];
       const saved=state.holds?.[key(d)];if(saved) holds.push(saved);
@@ -116,7 +116,7 @@ export function createPostingPreflight({folder,vault=createVault(folder),channel
         expiresAt:expires===null?null:iso(expires),expiry:expires===null?'unknown':expires<=now?'expired':'known',
         credentialExpiresAt:keyExpires===null?null:iso(keyExpires),
         allowed:!error&&!checks.length,checks,nextAction:checks[0]?.action||error||'No known local blocker. Provider acceptance is not verified.',
-        warnings:[...(expires===null?['Account expiry is unknown.']:[]),'Posting allowance is unknown unless the provider has reported a limit.']};
+        warnings:[...(refreshBeforeSlot?['YouTube authorization will need automatic refresh before upload; the worker rechecks it at the posting time.']:[]),...(expires===null?['Account expiry is unknown.']:[]),'Posting allowance is unknown unless the provider has reported a limit.']};
     });
     return {allowed:!error&&destinations.every(d=>d.allowed),checkedAt:iso(now),error,slot,destinations,source:'local_saved_evidence',reservation:false};
   }
