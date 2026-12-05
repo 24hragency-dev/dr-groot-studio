@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';import fs from 'node:fs/promises';import path from 'node:path';import vm from 'node:vm';
+import {createStableLink,stablePage,validateDashboardTarget} from '../local_video_pipeline/stable_link.mjs';
+const folder=path.join(process.cwd(),'work','stable-link-'+Date.now());await fs.mkdir(folder,{recursive:true});
+assert.equal(validateDashboardTarget('https://example-test.trycloudflare.com'),'https://example-test.trycloudflare.com/');
+for(const url of ['http://example-test.trycloudflare.com','https://evil.example/','https://example-test.trycloudflare.com/auth/setup?code=secret','https://user:password@example.trycloudflare.com/','https://x.trycloudflare.com.evil.example/'])assert.throws(()=>validateDashboardTarget(url));
+const page=stablePage('test-owner/test-studio');const code=page.html.match(/<script>([\s\S]*)<\/script>/)[1];new vm.Script(code);assert(!page.html.includes('authorization'));assert(!page.html.includes('password='));
+const writes=[];let configured=false;const fetchImpl=async(url,options)=>{const route=new URL(url).pathname,body=options.body?JSON.parse(options.body):null;if(options.method==='GET'&&route.endsWith('/pages'))return Response.json({}, {status:404});if(options.method==='GET'&&route.endsWith('/heads/dashboard-link'))return Response.json({}, {status:404});if(options.method==='GET'&&route.endsWith('/latest.json'))return Response.json({sha:'old'});writes.push({route,body});if(route.endsWith('/git/trees'))return Response.json({sha:'tree'});if(route.endsWith('/git/commits'))return Response.json({sha:'commit'});if(route.endsWith('/pages'))configured=true;return Response.json({ok:true});};
+const link=createStableLink({folder,fetchImpl,credential:async()=>'TEST-CREDENTIAL-NEVER-PUBLISH'});
+await assert.rejects(()=>link.configure({repository:'test-owner/test-studio',target:'https://example-test.trycloudflare.com/'}),/login/);
+await fs.writeFile(path.join(folder,'remote-auth.json'),JSON.stringify({passwordHash:'fixture-only',secret:'never-publish'}));
+const result=await link.configure({repository:'test-owner/test-studio',target:'https://example-test.trycloudflare.com/'});assert(configured);assert.equal(result.url,page.url);
+assert(!JSON.stringify(writes).includes('TEST-CREDENTIAL'));assert(!JSON.stringify(writes).includes('passwordHash'));const latest=writes.find(w=>w.route.endsWith('/latest.json'));const publicData=JSON.parse(Buffer.from(latest.body.content,'base64'));assert.deepEqual(Object.keys(publicData).sort(),['schema','target','updatedAt']);
+const state=JSON.parse(await fs.readFile(path.join(folder,'remote-access.json')));assert.equal(state.stableStatus,'published');assert(!JSON.stringify(state).includes('TEST-CREDENTIAL'));
+console.log('PASS permanent shortcut page parses; target and setup-link validation; login required; dedicated public branch; only current protected URL and timestamp published; no credentials leaked');

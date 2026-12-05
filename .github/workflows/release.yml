@@ -8,9 +8,65 @@ on:
         description: 'Stable version, for example 1.1.1'
         required: true
 permissions:
-  contents: write
+  contents: read
 jobs:
+  compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            node: '22'
+          - os: windows-2025
+            node: '24'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test portable setup and core workflows
+        shell: pwsh
+        run: |
+          node tests/distribution.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Distribution checks failed' }
+          node tests/posting_spacing.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Posting checks failed' }
+          node tests/progress_estimates.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Progress checks failed' }
+          node tests/diagnostics_export.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostics checks failed' }
+          node tests/retention.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Retention safety checks failed' }
+          node tests/media_regressions.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Media workflow checks failed' }
+          node tests/posting_gate.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Worker posting gate checks failed' }
+          node tests/stable_link.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Permanent shortcut checks failed' }
+          node tests/recovery_cards.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Recovery checks failed' }
+          node tests/remote_deeplink.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Login link checks failed' }
+          node tests/remote_gateway.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Gateway protection checks failed' }
+          node tests/channel_health.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Channel health checks failed' }
+          node tests/telegram_easy_features.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Telegram workflow checks failed' }
+          node tests/settings_retention.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Settings protection checks failed' }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/reboot.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell startup checks failed' }
   release:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    needs: compatibility
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +118,27 @@ jobs:
           & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll "/out:$exePath" "/resource:$zip,StudioPayload.zip" $sourcePath
           if ($LASTEXITCODE -ne 0) { throw 'EXE compilation failed' }
           ((Get-FileHash dist/DR-Groot-Studio-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()+'  DR-Groot-Studio-Setup.exe') | Set-Content dist/DR-Groot-Studio-Setup.sha256.txt
+      - name: Optional trusted Windows publisher signature
+        shell: pwsh
+        env:
+          STUDIO_CODESIGN_PFX_BASE64: ${{ secrets.STUDIO_CODESIGN_PFX_BASE64 }}
+          STUDIO_CODESIGN_PASSWORD: ${{ secrets.STUDIO_CODESIGN_PASSWORD }}
+        run: |
+          ./tools/distribution/sign_release.ps1 -File dist/DR-Groot-Studio-Setup.exe -Report dist/DR-Groot-Studio-Signing.json
+          ((Get-FileHash dist/DR-Groot-Studio-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()+'  DR-Groot-Studio-Setup.exe') | Set-Content dist/DR-Groot-Studio-Setup.sha256.txt
+      - name: Sign build provenance with GitHub identity
+        id: provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/DR-Groot-Studio-Setup.exe
+            dist/DR-Groot-Studio-Windows.zip
+      - name: Include verification bundle
+        shell: pwsh
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: Copy-Item -LiteralPath $env:PROVENANCE_BUNDLE -Destination dist/DR-Groot-Studio-Provenance.json
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ env.RELEASE_VERSION }}" dist/DR-Groot-Studio-Windows.zip dist/DR-Groot-Studio-Setup.exe dist/DR-Groot-Studio-Windows.sha256.txt dist/DR-Groot-Studio-Setup.sha256.txt --title "DR Groot Studio ${{ env.RELEASE_VERSION }}" --notes-file README.md
+        run: gh release create "v${{ env.RELEASE_VERSION }}" dist/DR-Groot-Studio-Windows.zip dist/DR-Groot-Studio-Setup.exe dist/DR-Groot-Studio-Windows.sha256.txt dist/DR-Groot-Studio-Setup.sha256.txt dist/DR-Groot-Studio-Signing.json dist/DR-Groot-Studio-Provenance.json --title "DR Groot Studio ${{ env.RELEASE_VERSION }}" --notes-file README.md

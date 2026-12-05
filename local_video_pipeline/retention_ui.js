@@ -1,0 +1,18 @@
+(()=>{
+ const start=async()=>{
+  const id=new URLSearchParams(location.search).get('id');if(!/^[A-Za-z0-9-]+$/.test(id||'')||document.getElementById('video-retention'))return;
+  const parent=document.querySelector('main');if(!parent)return;
+  const quick=document.createElement('div');quick.className='retention-quick';quick.innerHTML='<label><input type="checkbox" id="keepVideoQuick" disabled> Keep this video</label><small role="status" aria-live="polite">Loading storage preference…</small>';
+  (document.querySelector('.review-heading')||parent).append(quick);
+  const section=document.createElement('section');section.id='video-retention';section.className='control';section.dataset.mainPane='publishing';section.innerHTML=`<details><summary>Optional backup before cleanup</summary><p>Keep this video prevents automatic local cleanup. Otherwise your after-post settings apply. Media already removed cannot be restored here.</p><form><label><input name="backupBeforeDelete" type="checkbox"> Verify a media backup before deleting local copies</label><label>Backup folder on this PC<input name="backupFolder" type="text" autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box"></label><p>Choose an existing dedicated local folder outside the app. Only media and a hash manifest are exported. A failed backup stops cleanup.</p><button type="submit">Save backup preference</button><p role="status" aria-live="polite"></p></form></details>`;parent.append(section);
+  section.hidden=document.body.dataset.reviewTab!=='publishing';
+  const form=section.querySelector('form'),status=form.querySelector('[role=status]'),pinStatus=quick.querySelector('[role=status]'),pinned=quick.querySelector('input'),button=form.querySelector('button'),backup=form.elements.backupBeforeDelete,folder=form.elements.backupFolder;
+  const request=async data=>{const r=await fetch('/api/studio/retention/'+encodeURIComponent(id),data?{method:'POST',headers:{'content-type':'application/json','x-editor-request':'1'},body:JSON.stringify(data)}:{}),d=await r.json();if(!r.ok)throw Error(d.error||'Storage preference could not be saved.');return d;};
+  const sync=()=>{folder.required=backup.checked;folder.disabled=!backup.checked;};backup.onchange=sync;
+  button.disabled=true;let savedPin=false;
+  try{const data=await request();savedPin=pinned.checked=!!data.pinned;backup.checked=!!data.backupBeforeDelete;folder.value=data.backupFolder||'';sync();const cleaned=data.mediaCleanup?.status==='complete';pinned.disabled=cleaned;button.disabled=cleaned;pinStatus.textContent=cleaned?'Local media already cleaned. Re-upload for another edit.':savedPin?'Saved · Kept on this PC':'After-post cleanup applies';}catch(e){pinStatus.textContent=e.message;return;}
+  pinned.onchange=async()=>{pinned.disabled=true;pinStatus.textContent='Saving…';try{const d=await request({pinned:pinned.checked});savedPin=pinned.checked=!!d.pinned;pinStatus.textContent=savedPin?'Saved · Kept on this PC':'Saved · After-post cleanup applies';}catch(e){pinned.checked=savedPin;pinStatus.textContent='Not saved: '+e.message;}finally{pinned.disabled=false;}};
+  form.onsubmit=async e=>{e.preventDefault();button.disabled=true;status.textContent='Saving…';try{await request({backupBeforeDelete:backup.checked,backupFolder:folder.value.trim()});status.textContent='Backup preference saved. Cleanup requires a verified copy.';}catch(error){status.textContent=error.message;}finally{button.disabled=false;}};
+ };
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();

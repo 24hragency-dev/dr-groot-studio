@@ -1,3 +1,4 @@
+import {estimateProgress} from './progress_estimates.mjs';
 import {compactForClient} from './client_snapshot.mjs';
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -76,7 +77,7 @@ async function snapshot() {
     worker: {heartbeat, online: heartbeat ? Date.now() - Date.parse(heartbeat) < 90000 : false},
     activeJob: state.activeJob || null,
     lastJob: state.lastJob || null,
-    jobs: history.map(j=>({...j,telemetry:telemetry(j,history)})).sort((a, b) => Date.parse(b.completedAt || b.updatedAt || b.startedAt || 0) - Date.parse(a.completedAt || a.updatedAt || a.startedAt || 0)),
+    jobs: history.map(j=>({...j,telemetry:telemetry(j,history),progressEstimate:estimateProgress(j,history)})).sort((a, b) => Date.parse(b.completedAt || b.updatedAt || b.startedAt || 0) - Date.parse(a.completedAt || a.updatedAt || a.startedAt || 0)),
     preferences: state.preferences || {},
     rightsConfirmedChats: Object.keys(state.rightsConfirmed || {}).length,
     controls: (Array.isArray(controls)?controls:[]).slice(0,500),
@@ -94,13 +95,13 @@ async function jobDetail(id) {
   const finalName = job.final&&path.dirname(path.resolve(job.final))===path.resolve(OUTPUTS)?path.basename(job.final):`final-${id}.mp4`;
   const finalExists = job.status==='approved' && await fs.stat(path.join(OUTPUTS, finalName)).then(() => true).catch(() => false);
   const previewExists=!!job.preview&&await fs.stat(path.join(PREVIEWS,`preview-${id}.mp4`)).then(s=>s.isFile()&&s.size>0).catch(()=>false),sourceExists=await fs.stat(path.join(JOBS,id,'source.mp4')).then(s=>s.isFile()&&s.size>0).catch(()=>false);
-  const mediaCleanup=(await readJson(path.join(ROOT,'local_video_pipeline','studio-data.json'),{})).library?.[id]?.mediaCleanup||null;return {...job,mediaCleanup,telemetry:telemetry(job,state.jobs||[]), sourceUrl:sourceExists?`/media/job/${encodeURIComponent(id)}/source`:null, previewUrl:previewExists?`/media/job/${encodeURIComponent(id)}/preview`:null, finalUrl:finalExists ? `/media/output/${encodeURIComponent(finalName)}` : (previewExists ? `/media/job/${encodeURIComponent(id)}/preview` : null)};
+  const mediaCleanup=(await readJson(path.join(ROOT,'local_video_pipeline','studio-data.json'),{})).library?.[id]?.mediaCleanup||null;return {...job,mediaCleanup,telemetry:telemetry(job,state.jobs||[]),progressEstimate:estimateProgress(job,state.jobs||[]), sourceUrl:sourceExists?`/media/job/${encodeURIComponent(id)}/source`:null, previewUrl:previewExists?`/media/job/${encodeURIComponent(id)}/preview`:null, finalUrl:finalExists ? `/media/output/${encodeURIComponent(finalName)}` : (previewExists ? `/media/job/${encodeURIComponent(id)}/preview` : null)};
 }
 
 async function serveFile(res, file, req) {
   try {
     const ext = path.extname(file).toLowerCase();
-    const type = ({'.html':'text/html; charset=utf-8','.mp4':'video/mp4','.jpg':'image/jpeg','.png':'image/png','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.wav':'audio/wav','.mp3':'audio/mpeg'})[ext]||'application/octet-stream';
+    const type = ({'.html':'text/html; charset=utf-8','.mp4':'video/mp4','.jpg':'image/jpeg','.png':'image/png','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.wav':'audio/wav','.mp3':'audio/mpeg'})[ext]||'application/octet-stream';
     const stat=await fs.stat(file); if(!stat.isFile())throw new Error('Not a file');
     const headers={'content-type':type,'cache-control':'no-store','accept-ranges':'bytes'};
     let start=0,end=stat.size-1,code=200;
@@ -139,7 +140,7 @@ const server = http.createServer(async (req, res) => {
   if(u.pathname==='/help.html')return serveFile(res,path.join(PIPELINE,'how_to_use.html'));
   if (u.pathname === '/' || u.pathname === '/index.html' || u.pathname==='/studio.html') return serveFile(res, path.join(PIPELINE, 'studio.html'));
   if(u.pathname==='/legacy.html')return serveFile(res,path.join(PIPELINE,'dashboard.html'));
-  if(['/workflow_guidance.js','/updates_ui.js','/comments_ui.js','/monetization_ui.js','/redesign.css','/redesign_model.js','/redesign_workspace.js','/redesign_job.js','/activity.js','/job_recovery.js','/timeline_ranges.js','/finish_workspace.js','/finish_workspace.css','/workspace_plus.js','/workspace_helpers.js','/workspace_plus.css','/studio_ui.js','/studio_ui.css','/studio.js','/studio.css','/job_studio.js','/buffer_setup.js','/studio_improvements.js','/job_improvements.js','/chat_screenshots.js'].includes(u.pathname))return serveFile(res,path.join(PIPELINE,path.basename(u.pathname)));
+  if(['/retention_ui.js','/progress_estimates.mjs','/recovery_cards.js','/posting_preflight_ui.js','/workflow_guidance.js','/updates_ui.js','/comments_ui.js','/monetization_ui.js','/redesign.css','/redesign_model.js','/redesign_workspace.js','/redesign_job.js','/activity.js','/job_recovery.js','/timeline_ranges.js','/finish_workspace.js','/finish_workspace.css','/workspace_plus.js','/workspace_helpers.js','/workspace_plus.css','/studio_ui.js','/studio_ui.css','/studio.js','/studio.css','/job_studio.js','/buffer_setup.js','/studio_improvements.js','/job_improvements.js','/chat_screenshots.js'].includes(u.pathname))return serveFile(res,path.join(PIPELINE,path.basename(u.pathname)));
   if (u.pathname === '/job.html') return serveFile(res, path.join(PIPELINE, 'job_detail.html'));
   if (u.pathname === '/brand-logo.png') return serveFile(res,path.join(PIPELINE,'assets','dr-groot-logo-transparent-v2.png'));
   if (u.pathname === '/accounts.html') return serveFile(res,path.join(PIPELINE,'buffer_connect.html'));

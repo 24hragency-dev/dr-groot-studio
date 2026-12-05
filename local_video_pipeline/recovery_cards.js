@@ -1,0 +1,19 @@
+import {recoveryFor} from './job_recovery.js';
+const clean=s=>String(s||'').replace(/(?:[A-Z]:\\|\/home\/|\/Users\/)[^\s"'<>]+/gi,'[local file]').slice(0,1000);
+export function recoveryCards(job={},workflow={}){
+ if(job.mediaCleanup?.status==='complete')return [];
+ const rows=(workflow.repairs||[]).filter(r=>r.jobId===job.id),cards=[];
+ if(job.status==='failed'){
+  const fix=recoveryFor(job);cards.push({key:'processing',title:fix.kind==='download'?'A replacement video is needed':fix.needsInput?'Choose how to handle this video':'Processing stopped',message:fix.advice,label:fix.needsInput?fix.label:'Retry processing',pane:fix.kind==='download'?'source':fix.pane||'repairs',operation:fix.needsInput?null:'retry_video',jobId:job.id,details:clean(job.error)});
+ }
+ const delivery=rows.find(r=>r.action==='telegram_delivery')||(job.preview&&['failed','uncertain'].includes(job.delivery?.status)?{error:job.delivery.error}:null);
+ if(delivery)cards.push({key:'delivery',title:'Video ready · Telegram copy not sent',message:/space|ENOSPC|disk.*filled/i.test(delivery.error||'')?'Your edited video is saved. Check System & storage, then resend its preview. Posting and approval are unchanged.':'Your edited video is saved. Check whether Telegram received it before resending.',label:'Resend preview to Telegram',operation:'resend_preview',jobId:job.id,details:clean(delivery.error)});
+ const post=(workflow.posts||[]).filter(p=>p.jobId===job.id&&p.status!=='cancelled').find(p=>p.error||(p.targets||[]).some(t=>t.error));
+ if(post){const error=post.error||(post.targets||[]).find(t=>t.error)?.error;cards.push({key:'posting',title:'Posting needs attention',message:/limit|quota|another day|too many/i.test(error||'')?'A destination reported a posting limit. Open the existing post to choose a later time; successful destinations will be kept.':/connect|token|authoriz|expired/i.test(error||'')?'An account connection needs checking. Existing successful posts are kept.':'Review the result for each destination before retrying. Existing successful or uncertain posts will not be submitted again.',label:'Review posting results',pane:'posting',jobId:job.id,details:clean(error)});}
+ const seen=new Set();for(const row of rows){if(['video_processing','telegram_delivery'].includes(row.action)||seen.has(row.action))continue;seen.add(row.action);cards.push({key:row.id,title:row.status==='needs_review'?'An edit sample needs your review':row.status==='needs_input'?'An edit needs your choice':'An edit could not finish',message:row.advice||'Your last completed preview is retained. Review this request before trying again.',label:row.retryable?'Retry this edit':row.status==='needs_review'?'Review edit sample':'Open this edit',commandId:row.retryable?row.id:null,pane:row.recovery?.pane||'conversation',jobId:job.id,details:clean(row.error)});}
+ return cards;
+}
+export function recoveryMarkup(cards,{embedded=false}={}){
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ return cards.map(c=>{let control;if(!embedded)control=`<a class="finish-link" href="/job.html?id=${encodeURIComponent(c.jobId)}&repair=${encodeURIComponent(c.pane||'repairs')}">${esc(c.label)}</a>`;else if(c.operation)control=`<button data-recover="${c.operation}" data-job="${esc(c.jobId)}">${esc(c.label)}</button>`;else if(c.commandId)control=`<button data-repair="${esc(c.commandId)}" data-job="${esc(c.jobId)}">${esc(c.label)}</button>`;else if(c.pane==='source')control='<a class="finish-link" href="/?add=1">Upload replacement video</a>';else control=`<button data-studio-section="${esc(c.pane)}">${esc(c.label)}</button>`;return `<article class="guided-recovery-card"><h3>${esc(c.title)}</h3><p>${esc(c.message)}</p>${control}${c.details?`<details><summary>Technical details</summary><p>${esc(c.details)}</p></details>`:''}</article>`;}).join('');
+}

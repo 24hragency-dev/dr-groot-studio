@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {narratorPlan,selectedVoicePlan,applyNativeVoiceScope,voiceScopeStamp} from '../local_video_pipeline/voice_scope.mjs';
+import {normalizeMarkedPlan} from '../local_video_pipeline/edit_operations.mjs';
+import {startScreenshot,screenshotFollowUp,requestOutcome} from '../local_video_pipeline/screenshot_flow.mjs';
+import {telegramJobTarget} from '../local_video_pipeline/telegram_job_target.mjs';
+const segments=[{id:'game-first',speaker:'game',start:0,end:3,src_text:'Get in the car!'},{id:'narration',speaker:'commentary',start:3,end:5,src_text:'Here is how to find the item.'},{id:'unknown',speaker:'third',start:5,end:6,src_text:'Unclear distant speech'}];
+const plan=narratorPlan(segments,{segments:[{id:'game-first',role:'game_dialogue',confidence:.99},{id:'narration',role:'narrator',confidence:.98},{id:'unknown',role:'narrator',confidence:.5}]});
+assert.deepEqual(plan.filter(s=>s.replace).map(s=>s.id),['narration']);const patches=[];await applyNativeVoiceScope({},plan,async p=>patches.push(p));assert(patches.some(p=>p.keep===true&&p.ids.includes('game-first')&&p.ids.includes('unknown')));
+const chosen=selectedVoicePlan(segments,{segmentIds:['narration']});assert.deepEqual(chosen.filter(s=>s.replace).map(s=>s.id),['narration']);await assert.rejects(()=>applyNativeVoiceScope({},plan.map(s=>s.id==='narration'?{...s,start:2}:s),()=>assert.fail('overlap must not patch')),/overlaps/);
+assert.notEqual(voiceScopeStamp(segments),voiceScopeStamp(segments.map(s=>s.id==='narration'?{...s,src_text:'Changed narration'}:s)));
+const marked=normalizeMarkedPlan({action:'remove_overlay',video_box:[0,90,1000,910],target_box:[640,710,860,730],confidence:.98});assert(marked.box.w*marked.box.h<.04);assert(marked.box.w>0&&marked.box.h>0);
+const job={};startScreenshot(job,'fixture.png','Replace our circled label');job.visualContext.status='awaiting_clarification';assert(screenshotFollowUp(job,'The small label at the top'));const follow=startScreenshot(job,'fixture.png','The small label at the top',{followUp:true});assert(follow.instruction.includes('Replace our circled label'));assert.equal(requestOutcome({requiresReview:true}),'needs_review');assert.equal(requestOutcome({requiresInput:true}),'needs_input');
+const state={jobs:[{id:'old-clip',chatId:42},{id:'new-clip',chatId:42}],chatJobs:{42:'new-clip'}};assert.equal(telegramJobTarget({state,chatId:42,text:'Change this',replyJobId:'old-clip'}).jobId,'old-clip');assert.throws(()=>telegramJobTarget({state,chatId:99,text:'Change this',replyJobId:'old-clip'}),/not found/);
+console.log('PASS mixed game/dialogue/uncertain speech stays protected; selected narration only; overlap and stale transcript guards; marked region stays bounded; screenshot clarification and old-video targeting survive');

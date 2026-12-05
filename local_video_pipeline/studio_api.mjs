@@ -1,4 +1,8 @@
 import {ENV_FILE as APP_ENV} from './runtime_config.mjs';
+import {createStableLink} from './stable_link.mjs';
+import {createRetentionApi} from './retention_api.mjs';
+import {writeDiagnosticsResponse} from './diagnostics_export.mjs';
+import {createPostingPreflight} from './posting_preflight.mjs';
 import {saveVideoSchedule} from './schedule_video.mjs';
 import {compactForClient} from './client_snapshot.mjs';
 import {createMobileMedia} from './mobile_media.mjs';
@@ -32,6 +36,7 @@ export function createStudioApi({root,port,queueCommand,jobDetail,snapshot,serve
   const publishing=createPublishing({folder});
   const bufferPublisher=createBufferPublisher({folder});
   const maintenance=createMaintenance({root});
+  const postingPreflight=createPostingPreflight({folder});
   const thumbnails=createThumbnailCache({folder,ffmpeg:process.env.STUDIO_FFMPEG||path.join(process.env.LOCALAPPDATA||'','Dub Studio','tools','ffmpeg','ffmpeg.exe')});
   const reply=(res,data,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(data));};
   async function body(req){let text='';for await(const chunk of req){text+=chunk;if(text.length>1500000)throw new Error('Request is too large');}return JSON.parse(text||'{}');}
@@ -39,6 +44,7 @@ export function createStudioApi({root,port,queueCommand,jobDetail,snapshot,serve
   const workflow=createWorkflowApi({root,store,bufferPublisher,queueCommand,jobDetail,snapshot,reply,body});
   const remote=createRemoteAccess(folder);
   const mobile=createMobileMedia({root});
+  const retention=createRetentionApi({root,reply,body});
   async function handle(req,res,u){
     if(!u.pathname.startsWith('/api/studio')&&!u.pathname.startsWith('/media/studio/'))return false;
     try{
@@ -64,6 +70,9 @@ export function createStudioApi({root,port,queueCommand,jobDetail,snapshot,serve
         const data=await monetization.get();res.writeHead(200,{'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="dr-groot-income.csv"','cache-control':'no-store'});res.end(earningsCsv(data.earnings));return true;
       }
       const mobileRoute=u.pathname.match(/^\/media\/studio\/([A-Za-z0-9-]+)\/mobile-(preview|original)$/);if(mobileRoute&&['GET','HEAD'].includes(req.method)){const file=await mobile.get(mobileRoute[1],mobileRoute[2]);await serveFile(res,file,req);return true;}
+      if(u.pathname==='/api/studio/posting/preflight'&&req.method==='POST'){const input=await body(req);let verificationError=null;if((input.mode||'buffer')==='buffer')try{await bufferPublisher.refreshConnectionStatus({force:input.refresh===true});}catch(e){verificationError=e.message;}const report=await postingPreflight.check({mode:input.mode||'buffer',platform:input.platform,accountId:input.accountId,jobId:input.jobId,at:input.at??null});if(verificationError){report.allowed=false;report.error=verificationError;for(const d of report.destinations){d.allowed=false;d.nextAction=verificationError;d.checks.push({code:'connection_verification_failed',action:verificationError});}}reply(res,report);return true;}
+      if(u.pathname==='/api/studio/posting/clear-hold'&&req.method==='POST'){const input=await body(req);if(input.confirmed!==true)throw Error('Check the provider before clearing this hold.');const report=await postingPreflight.check({mode:input.mode||'buffer',platform:input.platform,accountId:String(input.accountId),jobId:input.jobId});const destination=report.destinations.find(d=>d.platform===input.platform&&d.accountId===String(input.accountId));if(!destination)throw Error('Choose a connected destination.');await postingPreflight.clearHold(destination,{confirmed:true});reply(res,{ok:true,note:'Recorded your provider check. No video was posted or retried.'});return true;}
+      if(u.pathname==='/api/studio/remote/stable'&&req.method==='POST'){const input=await body(req),remoteState=await readJson(path.join(folder,'remote-access.json'),{});if(remoteState.status!=='online'||!remoteState.url)throw Error('Start the protected remote connection first.');reply(res,await createStableLink({folder}).configure({repository:String(input.repository||''),target:remoteState.url}));return true;}
       if(u.pathname==='/api/studio/remote'&&req.method==='GET'){reply(res,await remote.status());return true;}
       if(u.pathname==='/api/studio/remote/pair'&&req.method==='POST'){reply(res,await remote.issuePairing());return true;}
       if(u.pathname==='/api/studio/remote/enable'&&req.method==='POST'){const configFile=path.join(folder,'remote-tunnel.json'),config=await readJson(configFile,{});if(!config.connectorPath||!await fs.stat(config.connectorPath).then(s=>s.isFile(),()=>false))throw new Error('The official connector must be installed with your permission first.');await atomicJson(configFile,{...config,enabled:true});reply(res,{ok:true,note:'The saved private connection will start within a minute. Your password is unchanged.'});return true;}
@@ -72,6 +81,7 @@ export function createStudioApi({root,port,queueCommand,jobDetail,snapshot,serve
         if(req.method==='GET'){reply(res,{policy:(await store.read()).channelBranding||{name:'DR Groot',permissionConfirmed:false}});return true;}
         if(req.method==='POST'){const input=await body(req);const policy={name:'DR Groot',permissionConfirmed:input.permissionConfirmed===true,confirmedAt:new Date().toISOString(),mode:'scan_and_review',preserveDisclosures:true};await store.update(d=>{d.channelBranding=policy;});reply(res,{policy});return true;}
       }
+      if(await retention.handle(req,res,u))return true;
       if(await workflow.handle(req,res,u))return true;
       if(u.pathname==='/api/studio/state'){
         const [data,queue,state,posts,bufferPosts]=await Promise.all([store.read(),store.queue(),snapshot(),publishing.records(),bufferPublisher.records()]);reply(res,compactForClient({...data,queue,state,posts,bufferPosts,features:featureCatalog()}));return true;
@@ -87,21 +97,20 @@ export function createStudioApi({root,port,queueCommand,jobDetail,snapshot,serve
       if(u.pathname==='/api/studio/buffer/status'&&req.method==='GET'){reply(res,await bufferPublisher.status());return true;}
       if(u.pathname==='/api/studio/buffer/connect'&&req.method==='POST'){reply(res,await bufferPublisher.connect((await body(req)).apiKey));return true;}
       if(u.pathname==='/api/studio/buffer/hosting'&&req.method==='POST'){reply(res,await bufferPublisher.connectHosting(await body(req)));return true;}
-      const bufferRoute=u.pathname.match(/^\/api\/studio\/buffer\/([A-Za-z0-9-]+)\/(media|retry|resume|refresh|retry-existing|reschedule)$/);if(bufferRoute&&req.method==='POST'){const input=await body(req);reply(res,bufferRoute[2]==='reschedule'?await bufferPublisher.rescheduleUnsubmitted(bufferRoute[1],input.at,await jobDetail((await bufferPublisher.records()).find(r=>r.id===bufferRoute[1])?.jobId)):bufferRoute[2]==='refresh'?await bufferPublisher.refreshRecord(bufferRoute[1]):bufferRoute[2]==='retry-existing'?await bufferPublisher.retryExisting(bufferRoute[1],input.service,await jobDetail((await bufferPublisher.records()).find(r=>r.id===bufferRoute[1])?.jobId)):bufferRoute[2]==='resume'?await bufferPublisher.resumeDelivery(bufferRoute[1]):bufferRoute[2]==='media'?await bufferPublisher.setMedia(bufferRoute[1],input.url,input.confirmed):await bufferPublisher.retry(bufferRoute[1],input.service));return true;}
+      const bufferRoute=u.pathname.match(/^\/api\/studio\/buffer\/([A-Za-z0-9-]+)\/(media|retry|resume|refresh|retry-existing|reschedule|recheck-hold)$/);if(bufferRoute&&req.method==='POST'){const input=await body(req);reply(res,bufferRoute[2]==='recheck-hold'?await bufferPublisher.recheckHeld(bufferRoute[1],await jobDetail((await bufferPublisher.records()).find(r=>r.id===bufferRoute[1])?.jobId)):bufferRoute[2]==='reschedule'?await bufferPublisher.rescheduleUnsubmitted(bufferRoute[1],input.at,await jobDetail((await bufferPublisher.records()).find(r=>r.id===bufferRoute[1])?.jobId)):bufferRoute[2]==='refresh'?await bufferPublisher.refreshRecord(bufferRoute[1]):bufferRoute[2]==='retry-existing'?await bufferPublisher.retryExisting(bufferRoute[1],input.service,await jobDetail((await bufferPublisher.records()).find(r=>r.id===bufferRoute[1])?.jobId)):bufferRoute[2]==='resume'?await bufferPublisher.resumeDelivery(bufferRoute[1]):bufferRoute[2]==='media'?await bufferPublisher.setMedia(bufferRoute[1],input.url,input.confirmed):await bufferPublisher.retry(bufferRoute[1],input.service));return true;}
       if(u.pathname==='/api/studio/telegram-users'&&req.method==='GET'){
         const env=await fs.readFile(APP_ENV,'utf8');const allowed=String(env.match(/^TELEGRAM_ALLOWED_USERS=(.*)$/m)?.[1]||'').replace(/["']/g,'').split(',').map(s=>s.trim()).filter(Boolean);reply(res,{allowed,readOnly:true});return true;
       }
       const cancelControl=u.pathname.match(/^\/api\/studio\/control\/([A-Za-z0-9-]+)\/cancel$/);if(cancelControl&&req.method==='POST'){await store.changeControls(items=>{const c=items.find(c=>c.id===cancelControl[1]);if(!c)throw new Error('Edit request not found');if(c.status==='queued')c.status='cancelled';else if(c.status==='processing')c.cancelRequested=true;else throw new Error('This request already finished');});reply(res,{ok:true});return true;}
-      if(u.pathname==='/api/studio/diagnostics'&&req.method==='GET'){
-        const state=await snapshot(),queue=await store.queue(),disk=await fs.statfs(root);const report={at:new Date().toISOString(),worker:state.worker,activeJob:state.activeJob?{id:state.activeJob.id,stage:state.activeJob.stage,percent:state.activeJob.percent,updatedAt:state.activeJob.updatedAt}:null,queue:queue.map(q=>({id:q.id,status:q.status,error:q.error})),recentFailures:state.controls.filter(c=>c.status==='failed').map(c=>({action:c.action,error:c.error,completedAt:c.completedAt})),diskFreeBytes:Number(disk.bavail)*Number(disk.bsize),nextActions:[]};if(!state.worker.online)report.nextActions.push('Leave this PC awake. Check whether the local worker watchdog is running.');if(report.diskFreeBytes<10*1073741824)report.nextActions.push('Less than 10 GB free. Move completed exports or clear delivery caches.');if(report.recentFailures.length)report.nextActions.push('Open the failed video and review its error. Originals and previous previews are retained.');res.writeHead(200,{'content-type':'application/json','content-disposition':'attachment; filename="studio-diagnostics.json"','cache-control':'no-store'});res.end(JSON.stringify(report,null,2));return true;
-      }
+      if(u.pathname==='/api/studio/diagnostics'&&req.method==='GET'){const [state,queue,disk]=await Promise.all([snapshot(),store.queue(),fs.statfs(root)]);writeDiagnosticsResponse(res,{state,queue,diskFreeBytes:Number(disk.bavail)*Number(disk.bsize)});return true;}
+
       if(u.pathname==='/api/studio/assets'&&req.method==='GET'){const dir=path.join(folder,'assets','uploads'),items=[];for(const name of await fs.readdir(dir).catch(()=>[]))if(name.endsWith('.json'))items.push(await readJson(path.join(dir,name)));reply(res,{assets:items});return true;}
       if(u.pathname==='/api/studio/assets'&&req.method==='POST'){
         const name=decodeURIComponent(String(req.headers['x-file-name']||'')),extension=path.extname(name).toLowerCase();if(!['.png','.jpg','.jpeg','.webp','.mp4','.mov','.wav','.mp3','.m4a','.ogg'].includes(extension))throw new Error('Upload an image, video clip or audio file');
         const id=randomUUID(),dir=path.join(folder,'assets','uploads');await fs.mkdir(dir,{recursive:true});let size=0;const limit=new Transform({transform(chunk,_encoding,done){size+=chunk.length;done(size>250*1024*1024?new Error('Asset upload limit is 250 MB'):null,chunk);}});await pipeline(req,limit,createWriteStream(path.join(dir,id+extension)));if(!size)throw new Error('Asset was empty');const metadata={id,name,extension,size,createdAt:new Date().toISOString()};await fs.writeFile(path.join(dir,id+'.json'),JSON.stringify(metadata));reply(res,metadata,201);return true;
       }
       if(u.pathname==='/api/studio/publishing'&&req.method==='POST'){const input=await body(req),job=await jobDetail(String(input.jobId||''));if(!job)throw new Error('Select an existing video');reply(res,await publishing.enqueue(job,input),202);return true;}
-      const postRoute=u.pathname.match(/^\/api\/studio\/publishing\/([A-Za-z0-9-]+)\/(retry|cancel)$/);if(postRoute&&req.method==='POST'){reply(res,{record:await publishing.change(postRoute[1],postRoute[2])});return true;}
+      const postRoute=u.pathname.match(/^\/api\/studio\/publishing\/([A-Za-z0-9-]+)\/(retry|cancel|resume)$/);if(postRoute&&req.method==='POST'){reply(res,{record:await publishing.change(postRoute[1],postRoute[2])});return true;}
       if(u.pathname==='/api/studio/health'&&req.method==='GET'){
         const probe=async url=>{try{const r=await fetch(url,{signal:AbortSignal.timeout(5000)});return r.ok?await r.json():null;}catch{return null;}};
         const [dub,models]=await Promise.all([probe('http://127.0.0.1:8793/health'),probe('http://127.0.0.1:11434/api/tags')]);

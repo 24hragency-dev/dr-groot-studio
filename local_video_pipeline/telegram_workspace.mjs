@@ -1,3 +1,4 @@
+import {estimateProgress,formatProgressEstimate} from './progress_estimates.mjs';
 import {needsUserChoice,jobGuidance} from './workflow_guidance.js';
 import {recoveryAdvice} from './workspace_helpers.js';
 export const quickInstructions={male:'Replace only the narrator with a male voice. Keep game dialogue, music and sound effects.',female:'Replace only the narrator with a female voice. Keep game dialogue, music and sound effects.',subtitles:'Keep the original subtitles.'};
@@ -6,12 +7,13 @@ export function workspaceKeyboard(jobId){return [
  [{text:'Review & post',callback_data:`ux:review:${jobId}`},{text:'Progress',callback_data:`ux:status:${jobId}`}],
  [{text:'Description & tags',callback_data:`ux:caption:${jobId}`},{text:'More options',callback_data:`ux:more:${jobId}`}]
 ];}
-export function workspaceStatus(job,controls=[],library={},posts=[]){
+export function workspaceStatus(job,controls=[],library={},posts=[],history=[]){
  if(!job)return 'No video selected. Send a video or use /jobs.';
  const busy=controls.find(c=>c.jobId===job.id&&c.status==='processing')||controls.find(c=>c.jobId===job.id&&c.status==='queued'),percent=Math.max(0,Math.min(100,Number(job.percent)||0));
  const status=needsUserChoice(job)?'Your choice needed':({waiting_for_approval:'Ready for review',running:'Processing',approved:'Approved',failed:'Needs attention'})[job.status]||job.status;
  const rows=[`Video ${job.id}`,busy?`Edit request: ${busy.status} · ${busy.action.replaceAll('_',' ')}`:`${status} · ${job.stage||''}`];
  if(job.status==='running')rows.push('█'.repeat(Math.round(percent/10))+'░'.repeat(10-Math.round(percent/10))+` ${percent}%`);
+ if(job.status==='running')rows.push(formatProgressEstimate(estimateProgress(job,history)));
  if(job.narrationReview?.needed)rows.push('Preview ready with original audio. No narrator confidently identified. Watch first, then choose narration in Edit or keep the original.');
  if(job.error){const g=jobGuidance(job);rows.push(g.message);if(!g.choice)rows.push('Details are available in the video’s recovery panel.');}
  if(job.qualityReport)rows.push('File checks: '+(job.qualityReport.pass?'passed':'need attention')+' · Check appearance and sound yourself.');

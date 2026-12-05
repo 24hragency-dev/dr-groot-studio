@@ -12,6 +12,19 @@ If no narrator is confidently identified, the editor prepares a branded original
 
 System & storage includes an optional Delete local media after publication setting. It removes local originals, edited exports, audio intermediates and versions only after every selected destination confirms publication of the current approval. Captions, post links, fingerprints and history remain. Unposted edits, active work, pending and failed destinations are protected. Exclusive Dub Studio project copies are also removed through its supported API; shared projects are retained. Re-upload the source to edit a cleaned video again. This option defaults off on a new installation.
 
+## Easier review and recovery
+Edit uses Tell the editor, Narration, and Picture & timing shortcuts. Failed requests show a specific next action in the video review, with technical details collapsed. Keep this video saves immediately; optional media backup is verified by SHA-256 before cleanup can continue. Account checks distinguish known expiry, provider-reported limits and unknown allowance. Available destinations continue while a blocked destination is held; recovery never repeats a successful destination.
+
+Progress shows ranges based on comparable completed jobs and says unknown when there is insufficient evidence or a render is taking longer. Download redacted diagnostics from Help or System & storage; that export excludes media, account tokens, prompts, identifiers and personal paths. A settings backup is a different file and should remain private.
+
+## Permanent dashboard shortcut
+An optional free GitHub Pages shortcut can point to the current authenticated Cloudflare address. It publishes only the protected URL and update time, requires existing GitHub repository access on the PC, and keeps the dashboard login enabled. The shortcut is a bookmark; the browser still opens the current tunnel hostname. A permanent tunnel hostname needs a domain and its account setup. This configuration is per-installation and is not bundled with friends' copies.
+
+## Release authenticity and compatibility
+GitHub releases include signed build provenance for the EXE and ZIP. Verify with gh attestation verify FILE --repo REPOSITORY. This proves the GitHub build identity; it is separate from Windows publisher trust. Windows Authenticode signing is supported when a trusted certificate is configured with repository secrets STUDIO_CODESIGN_PFX_BASE64 and STUDIO_CODESIGN_PASSWORD. Without one the release explicitly reports NotSigned. Setup checks do not disable Windows protections or create a self-signed trusted publisher.
+
+The release runs Windows Server 2022/Node 22 and Windows Server 2025/Node 24 compatibility jobs plus Windows PowerShell startup tests. These hosted checks do not establish GPU/model performance or successful installation on a particular friend's physical PC. Run Check Setup.cmd there before starting large downloads.
+
 ## Automatic startup
 Setup enables startup after Windows sign-in. The dashboard starts while local engines warm up, and stopped services recover independently. Run Enable Auto Start.cmd to repair registration, Disable Auto Start.cmd to turn it off, or Start Studio.cmd for manual launch. Stop Studio.cmd stops this copy until the next manual start or Windows sign-in. Startup details are in work/startup.log and work/startup-status.json. The PC must be on and signed in; a free temporary phone link may change after restart.
 
