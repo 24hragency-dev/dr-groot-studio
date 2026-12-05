@@ -8,6 +8,9 @@ Download DR-Groot-Studio-Setup.exe from Releases. Setup reads Windows, CPU, RAM,
 ## Automatic startup
 Setup enables startup after Windows sign-in. The dashboard starts while local engines warm up, and stopped services recover independently. Run Enable Auto Start.cmd to repair registration, Disable Auto Start.cmd to turn it off, or Start Studio.cmd for manual launch. Stop Studio.cmd stops this copy until the next manual start or Windows sign-in. Startup details are in work/startup.log and work/startup-status.json. The PC must be on and signed in; a free temporary phone link may change after restart.
 
+## Videos sent while the PC is off
+The bot drains waiting messages after startup, saves received messages before acknowledging them, and resumes interrupted video submissions without duplicate jobs. Several links in one message are queued separately. Interrupted approval instructions are held instead of repeated. Telegram retains uncollected bot updates for at most 24 hours; if the PC is off longer, resend older links. The bot cannot retrieve arbitrary past chat history. See https://core.telegram.org/bots/api#getting-updates.
+
 ## Updates
 System & storage Ã¢â€ â€™ App updates Ã¢â€ â€™ Check Ã¢â€ â€™ Download verified update Ã¢â€ â€™ Install & restart. Finish active work first. Code is backed up and personal settings, encrypted credentials, videos and history are kept. Rollback Last Update.cmd restores the previous code. These builds are not Authenticode signed; integrity checks do not establish publisher identity independently of this repository.
 

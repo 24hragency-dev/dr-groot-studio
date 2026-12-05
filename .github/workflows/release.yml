@@ -30,7 +30,11 @@ jobs:
           @{repository=$env:GITHUB_REPOSITORY; version=$version; channel='stable'} | ConvertTo-Json | Set-Content release-channel.json -Encoding utf8
           "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
       - name: Check source and updater
-        run: node tests/distribution.mjs
+        run: |
+          node tests/distribution.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Updater tests failed" }
+          node tests/telegram_backlog.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Telegram backlog tests failed" }
       - name: Test Windows startup and recovery
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/reboot.ps1
       - name: Build clean ZIP

@@ -107,6 +107,7 @@
   "local_video_pipeline/studio_ui.css",
   "local_video_pipeline/studio_ui.js",
   "local_video_pipeline/subtitle_tools.mjs",
+  "local_video_pipeline/telegram_backlog.mjs",
   "local_video_pipeline/telegram_bridge.ps1",
   "local_video_pipeline/telegram_connection.mjs",
   "local_video_pipeline/telegram_conversation.mjs",

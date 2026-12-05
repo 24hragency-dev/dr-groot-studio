@@ -1,4 +1,5 @@
 import {config,ROOT as APP_ROOT,ENV_FILE as APP_ENV,PYTHON} from './local_video_pipeline/runtime_config.mjs';
+import {createTelegramBacklog,videoLinks} from './local_video_pipeline/telegram_backlog.mjs';
 import {createTelegramNarration} from './local_video_pipeline/telegram_narration.mjs';
 import {detectGameplayLayout,gameplayEdits,unframeBox} from './local_video_pipeline/gameplay_framing.mjs';
 import {isPublishingStatusQuery,publishingStatusReply} from './local_video_pipeline/publishing_answers.mjs';
@@ -1231,12 +1232,9 @@ async function main() {
     {command:'notifications',description:'Choose essential or regular progress updates'},
     {command:'help',description:'Show editor help'}
   ])}).catch(()=>{});
-  if (!state.bootstrapped) {
-    const pending = await tg(token, 'getUpdates', {offset: 0, timeout: 0, allowed_updates: JSON.stringify(['message','callback_query'])});
-    const ids = (pending.result || []).map(x => x.update_id);
-    if (ids.length) state.offset = Math.max(...ids);
-    state.bootstrapped = true; await saveState(state);
-  }
+  const backlog=createTelegramBacklog(path.join(ROOT,'local_video_pipeline'));
+  await backlog.recover();
+  state.bootstrapped=true;state.offset=Number(state.offset)||0;await saveState(state);
   const heartbeatTimer = setInterval(() => fs.writeFile(HEARTBEAT, new Date().toISOString()).catch(() => {}), 15_000);
   const maintenanceTimer=setInterval(()=>maintenance.tick().catch(e=>console.error('Maintenance:',e.message)),300000);await maintenance.tick().catch(e=>console.error('Maintenance:',e.message));
   const controlTimer = setInterval(() => processControlQueue(state,token).catch(()=>{}), 3000);
@@ -1251,13 +1249,14 @@ async function main() {
   while (true) {
     await fs.writeFile(HEARTBEAT, new Date().toISOString());
     let updates;
-    try { updates=await tg(token, 'getUpdates', {offset: state.offset + 1, timeout: 25, allowed_updates: JSON.stringify(['message','callback_query'])}); }
+    try { const waiting=await backlog.pending();updates=waiting.length?{result:waiting}:await tg(token, 'getUpdates', {offset: state.offset + 1, timeout: 25, allowed_updates: JSON.stringify(['message','callback_query'])});await backlog.receive(updates.result||[],configuredUsers); }
     catch(e){console.error('Telegram polling retry:',e.message);await new Promise(r=>setTimeout(r,5000));continue;}
     for (const u of updates.result || []) {
+      if(!await backlog.begin(u.update_id)){state.offset=Math.max(state.offset,u.update_id);await saveState(state);continue;}
       let incomingError=null;
       try {
       if(u.message&&configuredUsers.includes(String(u.message.from?.id)))await telegramInbox.receive(u,selectedJob(state,u.message.chat.id)?.id||null);
-      state.offset = u.update_id; await saveState(state);
+      state.offset = Math.max(state.offset,u.update_id); await saveState(state);
       if (u.callback_query) {
         const q=u.callback_query; const allowed=(env.TELEGRAM_ALLOWED_USERS||'').split(',').map(x=>x.trim()).filter(Boolean); if(!allowed.includes(String(q.from?.id)))continue;
         const chat=q.message?.chat?.id;
@@ -1316,7 +1315,7 @@ async function main() {
       const controlMatch=text.match(/^\/?(approve|reject|rerender|quality|metadata)(?:\s+([A-Za-z0-9-]+))?$/i);
       if(controlMatch){const map={quality:'quality_check',metadata:'regenerate_metadata'};const action=map[controlMatch[1].toLowerCase()]||controlMatch[1].toLowerCase();const jobId=controlMatch[2]||selectedJob(state,chatId)?.id;if(!jobId){await send(token,chatId,'No job is available.');continue;}await queueControl(action,jobId,action==='approve'?{expectedPreviewVersion:findJob(state,jobId)?.previewVersion||0}:{},'telegram',chatId);await send(token,chatId,`${action.replaceAll('_',' ')} queued for ${jobId}.`);continue;}
       if (/^(i own|i have permission|permission granted)/i.test(text)) { state.rightsConfirmed[String(chatId)] = true; await saveState(state); await send(token, chatId, 'Rights approval saved for this chat. Send the video/link.'); continue; }
-      const url = text.match(/https?:\/\/\S+/i)?.[0]; const fileId = (m.video?.file_id || (m.document?.mime_type?.startsWith('video/') ? m.document.file_id : null));
+      const urls=videoLinks(text); const url=urls[0]; const fileId = (m.video?.file_id || (m.document?.mime_type?.startsWith('video/') ? m.document.file_id : null));
       if (!url && !fileId && text) {
         const selected=selectedJob(state,chatId);
         if(selected){await queueControl('chat_instruction',selected.id,{message:text},'telegram',chatId);await send(token,chatId,'Thinking — your request is queued for video '+selected.id+'.');continue;}
@@ -1337,10 +1336,12 @@ async function main() {
       }
       if (!url && !fileId) continue;
       if (!state.rightsConfirmed[String(chatId)]) { await send(token, chatId, 'Please confirm once: I own this video or have permission to edit/reupload it.'); continue; }
-      const queued=await studio.enqueue(chatId,url?{url,requestText:text}:{fileId,fileUniqueId:m.video?.file_unique_id||m.document?.file_unique_id,requestText:m.caption||text});
-      state.chatJobs??={};state.chatJobs[String(chatId)]=queued.item.id;delete state.chatAttachments?.[String(chatId)];await saveState(state);
-      await send(token,chatId,queued.duplicate?`Already received this video: ${queued.item.id} (${queued.item.status}). Use My videos to open it.`:`Video queued: ${queued.item.id}. I’ll send progress and a preview automatically.`);
-      } catch(e) {incomingError=e; console.error('Telegram message failed:',e.message); const chat=u.message?.chat?.id||u.callback_query?.message?.chat?.id; if(chat)await send(token,chat,`Request failed: ${e.message}. Attachment requests are retained; say “retry last screenshot” or check /dashboard.`).catch(()=>{}); }finally{if(u.message&&configuredUsers.includes(String(u.message.from?.id)))await telegramInbox.finish(u.update_id,incomingError).catch(()=>{});}
+      const inputs=url?urls.map(url=>({url,requestText:text,telegramUpdateId:u.update_id})):[{fileId,fileUniqueId:m.video?.file_unique_id||m.document?.file_unique_id,requestText:m.caption||text,telegramUpdateId:u.update_id}];
+      const received=[];for(const input of inputs){const queued=await studio.enqueue(chatId,input);received.push(queued);state.chatJobs??={};state.chatJobs[String(chatId)]=queued.item.id;}
+      delete state.chatAttachments?.[String(chatId)];await saveState(state);
+      await send(token,chatId,received.map(queued=>queued.duplicate?`Already received this video: ${queued.item.id} (${queued.item.status}). Use My videos to open it.`:`Video queued: ${queued.item.id}. I’ll send progress and a preview automatically.`).join('\n'));
+
+      } catch(e) {incomingError=e; console.error('Telegram message failed:',e.message); const chat=u.message?.chat?.id||u.callback_query?.message?.chat?.id; if(chat)await send(token,chat,`Request failed: ${e.message}. Attachment requests are retained; say “retry last screenshot” or check /dashboard.`).catch(()=>{}); }finally{await backlog.finish(u.update_id,incomingError);if(u.message&&configuredUsers.includes(String(u.message.from?.id)))await telegramInbox.finish(u.update_id,incomingError).catch(()=>{});}
     }
   }
   clearInterval(heartbeatTimer); clearInterval(controlTimer);clearInterval(videoTimer);clearInterval(publishingTimer);clearInterval(reminderTimer);clearInterval(bufferTimer);clearInterval(maintenanceTimer);clearInterval(deliveryTimer);
