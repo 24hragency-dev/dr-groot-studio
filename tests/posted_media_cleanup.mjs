@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';import fs from 'node:fs/promises';import path from 'node:path';
+import {createPostedMediaCleanup,fullyPublished} from '../local_video_pipeline/posted_media_cleanup.mjs';
+import {atomicJson,readJson,createStudioStore} from '../local_video_pipeline/studio_store.mjs';
+const root=path.join(process.cwd(),'work','posted-cleanup-test-'+Date.now()),folder=path.join(root,'local_video_pipeline');await fs.mkdir(folder,{recursive:true});
+const targets=['instagram','tiktok','youtube'].map(service=>({service,status:'published',bufferPostId:'post-'+service}));
+assert(fullyPublished('done',[{jobId:'done',status:'published',targets}]));
+for(const status of ['scheduled','submitted','failed','uncertain'])assert(!fullyPublished('done',[{jobId:'done',status:'published',targets:targets.map((t,i)=>i===1?{...t,status}:t)}]));
+assert(!fullyPublished('done',[]));assert(!fullyPublished('done',[],[{jobId:'done',status:'submitted',externalId:'accepted'}]));
+console.log('PASS all destinations must confirm publication; pending, failed, uncertain and accepted-only stay protected');
+const jobs=[];for(const id of ['done','pending','active','sending','revised','new-approval']){const dir=path.join(folder,'jobs',id);await fs.mkdir(dir,{recursive:true});await fs.writeFile(path.join(dir,'source.mp4'),'source '+id);await fs.writeFile(path.join(dir,'audio.wav'),'audio '+id);await atomicJson(path.join(dir,'job.json'),{id,description:'Keep history'});jobs.push({id,status:id==='revised'?'waiting_for_approval':'approved',approvedAt:id==='new-approval'?'new-approval':'original-approval',previewVersion:1});}
+await fs.mkdir(path.join(folder,'previews'),{recursive:true});await fs.writeFile(path.join(folder,'previews','preview-done.mp4'),'edited');await fs.mkdir(path.join(root,'outputs'),{recursive:true});await fs.writeFile(path.join(root,'outputs','final-done-123.mp4'),'approved');await fs.writeFile(path.join(root,'outputs','DR-Groot-Studio-Setup.exe'),'installer');
+await fs.mkdir(path.join(root,'work','telegram-deliveries'),{recursive:true});const delivery=path.join(root,'work','telegram-deliveries','preview-done-copy.mp4');await fs.writeFile(delivery,'telegram copy');
+const outside=path.join(process.cwd(),'work','protected-outside-'+Date.now());await fs.mkdir(outside);const outsideFile=path.join(outside,'original.mp4');await fs.writeFile(outsideFile,'outside must stay');
+await fs.symlink(outside,path.join(folder,'jobs','done','outside-junction'),'junction');
+await atomicJson(path.join(folder,'standalone-state.json'),{jobs});
+await atomicJson(path.join(folder,'studio-data.json'),{maintenance:{autoDeletePostedMedia:true},library:{}});
+await atomicJson(path.join(folder,'buffer-publish-queue.json'),jobs.map(j=>({id:j.id,jobId:j.id,approvedAt:'original-approval',previewVersion:1,status:j.id==='pending'?'scheduled':'published',targets:j.id==='pending'?targets.map(t=>({...t,status:'scheduled'})):targets})));
+await atomicJson(path.join(folder,'control-queue.json'),[{jobId:'active',status:'queued',action:'rerender'}]);
+await atomicJson(path.join(folder,'telegram-deliveries.json'),[{jobId:'done',status:'queued',file:delivery},{jobId:'done',status:'delivered',file:outsideFile},{jobId:'sending',status:'sending',file:'unused'}]);
+const cleanup=createPostedMediaCleanup(root),preview=await cleanup.sweep();assert.deepEqual(preview.jobs.map(j=>j.jobId),['done']);assert(preview.bytes>0);await fs.access(delivery);
+const applied=await cleanup.sweep({apply:true});assert.equal(applied.jobs.length,1);assert.equal(applied.jobs[0].errors.length,0);await assert.rejects(()=>fs.access(delivery));await assert.rejects(()=>fs.access(path.join(folder,'jobs','done','source.mp4')));await fs.access(path.join(folder,'jobs','done','job.json'));await fs.access(outsideFile);await fs.access(path.join(root,'outputs','DR-Groot-Studio-Setup.exe'));
+for(const id of ['pending','active','sending','revised','new-approval'])await fs.access(path.join(folder,'jobs',id,'source.mp4'));
+const settings=await readJson(path.join(folder,'studio-data.json'));assert.equal(settings.library.done.mediaCleanup.status,'complete');assert.equal((await readJson(path.join(folder,'telegram-deliveries.json')))[0].status,'cancelled');assert.equal((await cleanup.sweep({apply:true})).files,0);
+await assert.rejects(()=>createStudioStore(folder).enqueueControl({jobId:'done',action:'rerender'}),/local media was cleaned/);
+assert.equal((await readJson(path.join(folder,'buffer-publish-queue.json')))[0].targets[0].bufferPostId,'post-instagram');
+console.log('PASS dry run; scoped media deletion; original and edited copies freed; links/history/installer retained; active jobs, uploads and junction targets protected; repeat run safe; stale edit prevented');

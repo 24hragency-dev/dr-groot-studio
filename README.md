@@ -5,6 +5,13 @@ Windows x64 local video editor and Telegram workflow. Each installation connects
 ## Install
 Download DR-Groot-Studio-Setup.exe from Releases. Setup reads Windows, CPU, RAM, graphics and disk space before installing missing components. At least 16 GB RAM is needed for this model setup; 32 GB and a compatible NVIDIA GPU are recommended. CPU processing may be slow. Leave the Dub Studio window open while setup runs. Do not start its separate model downloads manually.
 
+## Posting and storage safeguards
+Different videos keep a minimum two-hour posting gap. Conflicting requests move to the next available slot; the same video may publish to several destinations together. Only app-managed publishing records can be checked. Existing provider schedules are not silently replaced.
+
+If no narrator is confidently identified, the editor prepares a branded original-audio preview first, then offers narration edits. Explicit speech selections and genuine processing failures are never silently bypassed.
+
+System & storage includes an optional Delete local media after publication setting. It removes local originals, edited exports, audio intermediates and versions only after every selected destination confirms publication of the current approval. Captions, post links, fingerprints and history remain. Unposted edits, active work, pending and failed destinations are protected. Re-upload the source to edit a cleaned video again. This option defaults off on a new installation.
+
 ## Automatic startup
 Setup enables startup after Windows sign-in. The dashboard starts while local engines warm up, and stopped services recover independently. Run Enable Auto Start.cmd to repair registration, Disable Auto Start.cmd to turn it off, or Start Studio.cmd for manual launch. Stop Studio.cmd stops this copy until the next manual start or Windows sign-in. Startup details are in work/startup.log and work/startup-status.json. The PC must be on and signed in; a free temporary phone link may change after restart.
 

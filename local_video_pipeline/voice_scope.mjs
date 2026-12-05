@@ -8,6 +8,6 @@ export function selectedVoicePlan(segments,{segmentIds,speakerIds}){const ids=ne
 export function scopeOverlaps(plan){return plan.filter(s=>s.replace).flatMap(s=>plan.filter(o=>!o.replace&&Math.min(s.end,o.end)-Math.max(s.start,o.start)>.08).map(o=>({replace:s.id,preserve:o.id,start:Math.max(s.start,o.start),end:Math.min(s.end,o.end)})));}
 export async function applyNativeVoiceScope(project,plan,patch){
  const overlaps=scopeOverlaps(plan);if(overlaps.length)throw new Error('Narration overlaps protected game dialogue. Review these lines before replacing voices; the existing audio is retained.');
- const keep=plan.filter(s=>!s.replace).map(s=>s.id),replace=plan.filter(s=>s.replace).map(s=>s.id);if(!replace.length)throw new Error('No narrator was identified confidently. Select the narration lines or speaker on the dashboard; game audio is preserved.');
+ const keep=plan.filter(s=>!s.replace).map(s=>s.id),replace=plan.filter(s=>s.replace).map(s=>s.id);if(!replace.length){const error=new Error('No narrator was identified confidently. Select the narration lines or speaker on the dashboard; game audio is preserved.');error.code='NO_NARRATOR';throw error;}
  if(keep.length)await patch({op:'keep_segments',ids:keep,keep:true});if(replace.length)await patch({op:'keep_segments',ids:replace,keep:false});return {replaced:replace,preserved:keep};
 }

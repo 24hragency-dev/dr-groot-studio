@@ -12,6 +12,7 @@ export function workspaceStatus(job,controls=[],library={},posts=[]){
  const status=needsUserChoice(job)?'Your choice needed':({waiting_for_approval:'Ready for review',running:'Processing',approved:'Approved',failed:'Needs attention'})[job.status]||job.status;
  const rows=[`Video ${job.id}`,busy?`Edit request: ${busy.status} · ${busy.action.replaceAll('_',' ')}`:`${status} · ${job.stage||''}`];
  if(job.status==='running')rows.push('█'.repeat(Math.round(percent/10))+'░'.repeat(10-Math.round(percent/10))+` ${percent}%`);
+ if(job.narrationReview?.needed)rows.push('Preview ready with original audio. No narrator confidently identified. Watch first, then choose narration in Edit or keep the original.');
  if(job.error){const g=jobGuidance(job);rows.push(g.message);if(!g.choice)rows.push('Details are available in the video’s recovery panel.');}
  if(job.qualityReport)rows.push('File checks: '+(job.qualityReport.pass?'passed':'need attention')+' · Check appearance and sound yourself.');
  const evidence=(job.editEvidence||[]).filter(e=>e.expectedRenderedChange).slice(-4).reverse();

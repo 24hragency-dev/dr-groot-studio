@@ -41,6 +41,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Workflow guidance tests failed" }
           node tests/delivery_space.mjs
           if ($LASTEXITCODE -ne 0) { throw "Delivery space tests failed" }
+          node tests/posting_spacing.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Posting spacing tests failed" }
+          node tests/narration_fallback.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Narration fallback tests failed" }
+          node tests/posted_media_cleanup.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Posted media cleanup safety tests failed" }
       - name: Test Windows startup and recovery
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/reboot.ps1
       - name: Build clean ZIP

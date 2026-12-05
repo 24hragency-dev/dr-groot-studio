@@ -1,4 +1,5 @@
 import {config,ROOT as APP_ROOT,ENV_FILE as APP_ENV,PYTHON} from './local_video_pipeline/runtime_config.mjs';
+import {originalPreviewFallback} from './local_video_pipeline/narration_fallback.mjs';
 import {fastControlEligible} from './local_video_pipeline/fast_controls.mjs';
 import {createTelegramBacklog,videoLinks} from './local_video_pipeline/telegram_backlog.mjs';
 import {createTelegramNarration} from './local_video_pipeline/telegram_narration.mjs';
@@ -162,7 +163,7 @@ async function handleWorkspaceButton(token,chatId,key,job,state){
 
 async function sendPublishMenu(token, chatId, job) {
   const caption = [job.generatedDescription || job.description || '', (job.generatedHashtags || job.hashtags || []).join(' ')].filter(Boolean).join('\n\n');
-  if((await studio.read()).publishingMode==='buffer'){const rows=(await bufferPublisher.records()).filter(r=>r.jobId===job.id),record=rows.at(-1);const summary=record?record.targets.map(t=>`${t.service}: ${t.status}`).join('\n')+(record.error?'\n'+record.error:''):'Approve the latest preview to queue all three platforms.';await tg(token,'sendMessage',{chat_id:chatId,text:`Buffer publishing · ${job.id}\n\n${summary}\n\n${caption}\n\nThe dashboard shows connection requirements and publishing results. Approved final videos are transferred automatically when Buffer and Cloudinary are connected. Open the dashboard for the actual per-platform result.`,reply_markup:{inline_keyboard:[[{text:'Open Buffer',url:'https://publish.buffer.com/'}]]}});return;}
+  if((await studio.read()).publishingMode==='buffer'){const rows=(await bufferPublisher.records()).filter(r=>r.jobId===job.id),record=rows.at(-1);const summary=record?(record.scheduledAt?'Posting time: '+record.scheduledAt+'\n'+(record.spacingAdjusted?'Two-hour gap applied.\n':''):'')+record.targets.map(t=>`${t.service}: ${t.status}`).join('\n')+(record.error?'\n'+record.error:''):'Approve the latest preview to queue all three platforms.';await tg(token,'sendMessage',{chat_id:chatId,text:`Buffer publishing · ${job.id}\n\n${summary}\n\n${caption}\n\nThe dashboard shows connection requirements and publishing results. Approved final videos are transferred automatically when Buffer and Cloudinary are connected. Open the dashboard for the actual per-platform result.`,reply_markup:{inline_keyboard:[[{text:'Open Buffer',url:'https://publish.buffer.com/'}]]}});return;}
   await tg(token, 'sendMessage', {
     chat_id: chatId,
     text: `Publishing pack for ${job.id}\n\n${caption}\n\nChoose a platform. The final upload/post remains under your control.`,
@@ -567,6 +568,7 @@ async function rerenderLocal(job, state, token, notifyChatId = null) {
     try { await queueVideoDelivery(job,state,preview,`Updated preview (${job.id}) — QA ${job.qualityReport.score}/100.`);await send(token,notifyChatId,'Updated preview is ready on the dashboard. Its Telegram copy is queued separately, so you can keep editing.'); }
     catch(e){addEvent(job,'delivery_failed',e.message);job.chat=[...(job.chat||[]),{role:'assistant',text:'The edit is ready on the dashboard, but Telegram delivery failed: '+e.message,at:new Date().toISOString()}];await persistJob(state,job);}
   }
+  if(job.narrationReview?.needed&&notifyChatId)await tg(token,'sendMessage',{chat_id:notifyChatId,text:'Preview ready with original audio. No narration was confidently identified. Watch the video first; use Edit to choose speech to dub, or keep the original audio.',reply_markup:{inline_keyboard:[[{text:'Choose narration / Edit',callback_data:`ux:narration:${job.id}`}],[{text:'Keep original audio',callback_data:`ux:no_narration:${job.id}`}]]}}).catch(()=>{});
   return {preview,qualityReport:job.qualityReport};
 }
 
@@ -580,7 +582,7 @@ async function renderDubEdits(job,state,token,chatId,preferences){
   job.status='running';state.activeJob=job;await setJobStatus(state,job,'Voice and subtitle settings',35,'Applying local Dub Studio changes');
   await patch({op:'subs_burn',on:preferences.subtitles==='burn'});
   await patch({op:'blur_enable',on:false});
-  if(preferences.voiceScope!=='all')await protectGameSpeech(job,preferences);
+  if(preferences.voiceScope!=='all')try{await protectGameSpeech(job,preferences);}catch(e){if(!originalPreviewFallback(job,preferences,e))throw e;await prepareOriginalAudio({job,source:path.join(JOBS,job.id,'source.mp4'),output:path.join(JOBS,job.id,'dubstudio-output.mp4')});return;}
   if(!job.preserveSpeakerAssignments){if(preferences.autoGenderVoices)await assignSplitVoices(job,preferences,names);
   else {await patch({op:'recast',voice_mode:'voice',voice_name:preferences.maleVoice});job.voiceAssignmentName=preferences.maleVoice;}}
   const voiceChanged=job.forceVoice||['maleVoice','femaleVoice','autoGenderVoices','voiceScope'].some(k=>job.settingsSnapshot?.[k]!==preferences[k]);
@@ -878,13 +880,13 @@ async function executeControlImpl(command, state, token) {
 
   if(command.action==='voice_scope'){
     if(payload.expectedTranscriptStamp){const project=await api(`${DUB}/projects/${job.pid}`);if(voiceScopeStamp(project.segments||[])!==payload.expectedTranscriptStamp)throw Error('The transcript changed. Choose narration again before applying.');}
-    if(payload.mode==='none'&&job.voiceScope?.mode==='none'&&job.settingsSnapshot?.voiceScope==='none'&&job.preview&&['waiting_for_approval','approved'].includes(job.status))return {reply:'No narration is already selected. The original-audio preview is unchanged.',unchanged:true};
-    if(payload.mode==='none'){job.renderPreferences={...(job.renderPreferences||job.settingsSnapshot||state.preferences),voiceScope:'none',preserveMusicSfx:true};job.forceDubRender=true;return rerenderLocal(job,state,token,chatId);}
+    if(payload.mode==='none'&&job.voiceScope?.mode==='none'&&job.settingsSnapshot?.voiceScope==='none'&&job.preview&&['waiting_for_approval','approved'].includes(job.status)){job.narrationReview=null;await persistJob(state,job);return {reply:'Original audio confirmed. The preview is unchanged and ready for your review.',unchanged:true};}
+    if(payload.mode==='none'){job.narrationReview=null;job.renderPreferences={...(job.renderPreferences||job.settingsSnapshot||state.preferences),voiceScope:'none',preserveMusicSfx:true};job.forceDubRender=true;return rerenderLocal(job,state,token,chatId);}
     if(job.voiceScope?.mode==='none')job.voiceScope=null;
     const project=await api(`${DUB}/projects/${job.pid}`);
     if(payload.mode==='auto')job.voiceSelection=null;
     else {const ids=(payload.segmentIds||[]).map(String),speakers=(payload.speakerIds||[]).map(String);if(!ids.length&&!speakers.length)throw new Error('Select the narrator lines or a narrator speaker first');if(ids.some(id=>!project.segments.some(s=>String(s.id)===id))||speakers.some(id=>!project.segments.some(s=>String(s.speaker??'0')===id)))throw new Error('Choose narration from the current transcript');job.voiceSelection={segmentIds:ids,speakerIds:speakers};}
-    await protectGameSpeech(job,{...state.preferences,voiceScope:'narrator'});await persistJob(state,job);if(payload.reviewOnly)return {voiceScope:job.voiceScope};job.forceAudioRegenerate=true;job.forceDubRender=true;job.renderPreferences={...(job.settingsSnapshot||state.preferences),voiceScope:'narrator',preserveMusicSfx:true};return rerenderLocal(job,state,token,chatId);
+    await protectGameSpeech(job,{...state.preferences,voiceScope:'narrator'});job.narrationReview=null;await persistJob(state,job);if(payload.reviewOnly)return {voiceScope:job.voiceScope};job.forceAudioRegenerate=true;job.forceDubRender=true;job.renderPreferences={...(job.settingsSnapshot||state.preferences),voiceScope:'narrator',preserveMusicSfx:true};return rerenderLocal(job,state,token,chatId);
   }
   if(command.action==='speaker_audio'){const project=await api(`${DUB}/projects/${job.pid}`);if(!(project.segments||[]).some(s=>String(s.speaker)===String(payload.speaker)))throw new Error('Choose a speaker from this video');const value=normalizeSpeakerAudio(payload);job.speakerAudio={...(job.speakerAudio||{}),[String(payload.speaker)]:value};return rerenderLocal(job,state,token,chatId);}
   if(command.action==='filler_suggestions'){const clean=job.speechBaseFile||path.join(JOBS,job.id,'dubstudio-output.mp4');const segments=await alignRenderedSpeech(job,clean);job.fillerSuggestions=fillerSuggestions(segments);job.fillerSourceHash=await mediaDigest(clean);job.fillerSpeakerSettings=JSON.stringify(job.speakerAudio||{});await persistJob(state,job);if(chatId)await send(token,chatId,job.fillerSuggestions.length?'Possible filler cuts (before timeline trimming):\n'+job.fillerSuggestions.map(f=>`${f.id}. ${f.start.toFixed(2)}–${f.end.toFixed(2)}s: ${f.text}`).join('\n')+'\nReview them on the dashboard before applying.':'No confident filler phrases with usable word times were found.');return {suggestions:job.fillerSuggestions};}
@@ -981,7 +983,7 @@ async function executeControlImpl(command, state, token) {
     if(existing){if(chatId)await send(token,chatId,'This video already has a publishing request: '+existing.status+'. No duplicate post was created.');return {duplicate:true,recordId:existing.id,status:existing.status};}
     await studio.update(data=>{if(data.library?.[job.id])delete data.library[job.id].publishAt;for(const item of data.calendar||[])if(item.jobId===job.id&&item.mode==='buffer'){item.status='cancelled';item.note='Replaced by explicit Post now request';}});
     const queued=await bufferPublisher.enqueueApproved(job);job.bufferPublishing={recordId:queued.record.id,status:queued.record.status,duplicate:queued.duplicate};addEvent(job,'publish_now_requested','User requested immediate publishing of the approved final',command.source);await persistJob(state,job);
-    if(chatId)await send(token,chatId,queued.duplicate?'Duplicate prevented: an existing publishing request is already recorded ('+queued.record.status+'). No second post was created.':'Approved video queued to publish now on Instagram, TikTok and YouTube. I will report the actual result for each platform.');return {bufferPublishing:job.bufferPublishing};
+    if(chatId)await send(token,chatId,queued.duplicate?'Duplicate prevented: an existing publishing request is already recorded ('+queued.record.status+'). No second post was created.':queued.record.scheduledAt?'Two-hour posting gap: queued for '+queued.record.scheduledAt+' on Instagram, TikTok and YouTube.':'Approved video queued to publish now on Instagram, TikTok and YouTube. I will report the actual result for each platform.');return {bufferPublishing:job.bufferPublishing};
   }
   if (command.action === 'approve') {
     if(payload.expectedPreviewVersion!==undefined&&payload.expectedPreviewVersion!==(job.previewVersion||0))throw new Error('This video changed after your approval. Review and approve the latest preview.');
@@ -1133,7 +1135,7 @@ async function processJob(token, chatId, input, state) {
   await setJobStatus(state, job, 'Voice replacement', 50, 'Using the configured local voice');
   await send(token, chatId, 'Voice replacement 50% — using the configured local voice');
   await send(token,chatId,'Checking narration locally — preserving game dialogue, sound effects and uncertain lines.');
-  await protectGameSpeech(job,state.preferences);
+  try{await protectGameSpeech(job,state.preferences);}catch(e){const preferences={...state.preferences};if(!originalPreviewFallback(job,preferences,e))throw e;return await rerenderLocal(job,state,token,chatId);}
   // Dub Studio requires an explicit recast + dub-audio pass. Rendering alone
   // can otherwise keep the original track when the project is still in clone mode.
   const voiceName = process.env.DUB_VOICE_ID || state.preferences?.maleVoice || 'EN_Male_arminas_bogusevicius';
@@ -1244,7 +1246,7 @@ async function main() {
   await backlog.recover();
   state.bootstrapped=true;state.offset=Number(state.offset)||0;await saveState(state);
   const heartbeatTimer = setInterval(() => fs.writeFile(HEARTBEAT, new Date().toISOString()).catch(() => {}), 15_000);
-  const maintenanceTimer=setInterval(()=>maintenance.tick().catch(e=>console.error('Maintenance:',e.message)),300000);await maintenance.tick().catch(e=>console.error('Maintenance:',e.message));
+  const runMaintenance=async()=>{const result=await maintenance.tick();for(const cleaned of result?.postedCleanup?.jobs||[]){const job=findJob(state,cleaned.jobId);if(job?.chatId&&cleaned.files)await send(token,job.chatId,'Published on every selected platform. Freed '+(cleaned.bytes/1073741824).toFixed(2)+' GB of local video files for '+job.id+'. Post links, captions and history remain. Upload the source again if you want another edit.');}};const maintenanceTimer=setInterval(()=>runMaintenance().catch(e=>console.error('Maintenance:',e.message)),300000);await runMaintenance().catch(e=>console.error('Maintenance:',e.message));
   const fastTimer=setInterval(()=>processFastControls(state,token).catch(e=>console.error('Approval queue:',e.message)),1000);
   const controlTimer = setInterval(() => processControlQueue(state,token).catch(()=>{}), 3000);
   const videoTimer=setInterval(()=>processVideoQueue(state,token).catch(e=>console.error(e.message)),4000);
