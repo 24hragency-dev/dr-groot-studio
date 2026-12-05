@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';import fs from 'node:fs/promises';import path from 'node:path';import {pathToFileURL} from 'node:url';
+import {fastControlEligible,bufferPollDelay} from '../local_video_pipeline/fast_controls.mjs';
+import {createBufferPublisher} from '../local_video_pipeline/buffer_publisher.mjs';
+const active={id:'render',status:'running'},ready={id:'ready',status:'waiting_for_approval'},state={activeJob:active,jobs:[active,ready]},approval={id:'a',jobId:'ready',action:'approve',status:'queued'};
+assert(fastControlEligible(approval,[approval],state,'render'));
+assert(!fastControlEligible({...approval,jobId:'render'},[approval],state,'render'));
+assert(!fastControlEligible(approval,[approval,{id:'edit',jobId:'ready',action:'rerender',status:'queued'}],state,'render'));
+assert(!fastControlEligible(approval,[approval,{id:'other',jobId:'ready',status:'processing'}],state,'render'));
+assert.equal(bufferPollDelay({createdAt:new Date().toISOString()}),15000);assert.equal(bufferPollDelay({pollFailures:1}),120000);assert(bufferPollDelay({pollFailures:5})>=120000);
+console.log('PASS approvals bypass unrelated rendering, block same-video conflicts, and status polling preserves error backoff');
+const root=process.cwd(),folder=path.resolve('work/fast-controls-'+Date.now());await fs.mkdir(folder,{recursive:true});
+let source=await fs.readFile('standalone_video_service.mjs','utf8');source=source.replace(/'\.\/local_video_pipeline\/([^']+)'/g,(_m,name)=>JSON.stringify(pathToFileURL(path.join(root,'local_video_pipeline',name)).href)).replace(/main\(\)\.catch\(e => \{ console\.error\(e\.stack \|\| e\); process\.exit\(1\); \}\);\s*$/,'').replace(/const ROOT = (?:'[^']+'|APP_ROOT);/,'const ROOT = '+JSON.stringify(path.join(folder,'handler'))+';');
+const harness=`
+ send=async()=>{};executeControl=async command=>({approved:command.jobId});
+ const active={id:'render',status:'running'},ready={id:'ready',status:'waiting_for_approval'},state={activeJob:active,jobs:[active,ready]};
+ videoBusy=true;currentJobKey='render';currentControlKey=null;
+ await studio.enqueueControl({id:'approval',jobId:'ready',action:'approve',status:'queued'});
+ await processFastControls(state,'');
+ const done=(await readControlQueue()).find(c=>c.id==='approval');
+ if(done.status!=='complete'||currentJobKey!=='render'||currentControlKey!==null||!videoBusy||state.activeJob!==active)throw Error('Fast approval altered the active render context');
+ console.log('PASS actual approval queue runs during transcription without changing render or cancellation context');
+`;
+await import('data:text/javascript;base64,'+Buffer.from(source+harness).toString('base64'));
+const file=path.join(folder,'approved.mp4');await fs.writeFile(file,'approved fixture');
+let started=0,release;const gate=new Promise(r=>release=r),channels=['instagram','tiktok','youtube'].map(service=>({id:service,service,name:service}));
+const vault={read:async()=>({buffer:{apiKey:'fixture-token',organizationId:'fixture'}})};
+const publishingFolder=path.join(folder,'publishing');await fs.mkdir(publishingFolder);await fs.writeFile(path.join(publishingFolder,'buffer-channels.json'),JSON.stringify(channels));
+const publisher=createBufferPublisher({folder:publishingFolder,vault,channels,fetchImpl:async(_url,options)=>{started++;await gate;return Response.json({data:{createPost:{post:{id:'post-'+JSON.parse(options.body).query.match(/channelId:"([^"]+)/)[1],status:'sent'}}}});}});
+const job={id:'fixture',status:'approved',qualityReport:{pass:true},final:file,approvedAt:'fixture',previewVersion:0};
+const record=(await publisher.enqueueApproved(job)).record;await publisher.setMedia(record.id,'https://example.com/approved.mp4',true);
+const processing=publisher.processOne({jobById:async()=>job,notify:async()=>new Promise(()=>{})});
+try{const end=Date.now()+5000;while(started<3&&Date.now()<end)await new Promise(r=>setTimeout(r,20));assert.equal(started,3,'All independent destinations should submit before any response is released');}finally{release();}
+await Promise.race([processing,new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error('Posting waited for a Telegram notification')),2000);t.unref();})]);
+assert.equal((await publisher.records())[0].status,'published');
+console.log('PASS three destinations submit concurrently and slow Telegram notifications do not block posting completion');

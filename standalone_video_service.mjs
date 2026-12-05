@@ -1,4 +1,5 @@
 import {config,ROOT as APP_ROOT,ENV_FILE as APP_ENV,PYTHON} from './local_video_pipeline/runtime_config.mjs';
+import {fastControlEligible} from './local_video_pipeline/fast_controls.mjs';
 import {createTelegramBacklog,videoLinks} from './local_video_pipeline/telegram_backlog.mjs';
 import {createTelegramNarration} from './local_video_pipeline/telegram_narration.mjs';
 import {detectGameplayLayout,gameplayEdits,unframeBox} from './local_video_pipeline/gameplay_framing.mjs';
@@ -985,7 +986,7 @@ async function executeControlImpl(command, state, token) {
   if (command.action === 'approve') {
     if(payload.expectedPreviewVersion!==undefined&&payload.expectedPreviewVersion!==(job.previewVersion||0))throw new Error('This video changed after your approval. Review and approve the latest preview.');
     const savedPublishAt=(await studio.read()).library?.[job.id]?.publishAt;if(savedPublishAt&&Date.parse(savedPublishAt)<Date.now()+120000&&!(await bufferPublisher.records()).some(r=>r.jobId===job.id&&r.status!=='cancelled'))throw new Error('The saved posting time has passed or is too close. Choose and save a new time at least two minutes ahead, then approve this video.');
-    const preview=job.preview || path.join(PREVIEWS,`preview-${job.id}.mp4`);await assertFinalNarration(job,preview,job.settingsSnapshot||state.preferences); if (!job.qualityReport) job.qualityReport=await inspectVideo(preview,state.preferences);
+    const preview=job.preview || path.join(PREVIEWS,`preview-${job.id}.mp4`);await assertFinalNarration(job,preview,job.settingsSnapshot||state.preferences); if (!job.qualityReport) job.qualityReport=await inspectVideo(preview,job.settingsSnapshot||state.preferences);
     if (!job.qualityReport.pass) throw new Error(`QA score ${job.qualityReport.score}/100 must pass before posting.`);
     const sameApproval=job.status==='approved'&&job.final&&await fs.access(job.final).then(()=>true).catch(()=>false)&&(job.approvedPreviewVersion??job.previewVersion??0)===(job.previewVersion??0);
     await fs.mkdir(OUTPUTS,{recursive:true});const final=sameApproval?job.final:path.join(OUTPUTS,`final-${job.id}-${Date.now()}.mp4`);if(!sameApproval)await fs.copyFile(preview,final);
@@ -1007,11 +1008,25 @@ async function executeControlImpl(command, state, token) {
   throw new Error(`Unsupported action: ${command.action}`);
 }
 
+let fastBusy=false,fastChecking=false,fastJobKey=null;
+async function processFastControls(state,token){
+ if(fastBusy||fastChecking)return;fastChecking=true;let command;
+ try{
+  const pendingVideos=new Set((await studio.queue()).filter(q=>['queued','running'].includes(q.status)).map(q=>q.jobId||q.id));
+  const queue=await readControlQueue();if(!queue.some(c=>!pendingVideos.has(c.jobId)&&fastControlEligible(c,queue,state,currentJobKey)))return;
+  command=await studio.changeControls(rows=>{const item=[...rows].reverse().find(c=>!pendingVideos.has(c.jobId)&&fastControlEligible(c,rows,state,currentJobKey));if(!item)return null;fastBusy=true;fastJobKey=item.jobId;item.status='processing';item.startedAt=new Date().toISOString();return structuredClone(item);});if(!command)return;
+  fastJobKey=command.jobId;const chatId=command.chatId||findJob(state,command.jobId)?.chatId;
+  if(chatId)send(token,chatId,'Checking '+command.action.replaceAll('_',' ')+' for video '+command.jobId+'. Other videos can keep processing.').catch(()=>{});
+  const result=await executeControl(command,state,token);
+  await studio.changeControls(rows=>{const row=rows.find(c=>c.id===command.id);if(row)Object.assign(row,{status:requestOutcome(result),completedAt:new Date().toISOString(),result});});
+ }catch(e){if(command){await studio.changeControls(rows=>{const row=rows.find(c=>c.id===command.id);if(row)Object.assign(row,{status:'failed',completedAt:new Date().toISOString(),error:e.message});});const chatId=command.chatId||findJob(state,command.jobId)?.chatId;if(chatId)send(token,chatId,failureMessage(e.message)).catch(()=>{});}else console.error('Approval queue:',e.message);
+ }finally{fastJobKey=null;fastBusy=false;fastChecking=false;}
+}
 let controlBusy=false;
 async function processControlQueue(state,token){
   if(controlBusy||videoBusy||state.activeJob?.status==='running')return;
   const pendingVideos=new Set((await studio.queue()).filter(q=>['queued','running','paused'].includes(q.status)).map(q=>q.id));
-  const command=await studio.changeControls(queue=>{const item=[...queue].reverse().find(x=>x.status==='queued'&&!(x.action==='visual_instruction'&&!findJob(state,x.jobId)?.preview&&pendingVideos.has(x.jobId)));if(!item)return null;item.status='processing';item.startedAt=new Date().toISOString();return structuredClone(item);});if(!command)return;controlBusy=true;currentJobKey=command.jobId;currentControlKey=command.id;
+  const command=await studio.changeControls(queue=>{const item=[...queue].reverse().find(x=>x.status==='queued'&&x.jobId!==fastJobKey&&!queue.some(c=>c.status==='processing'&&c.jobId===x.jobId)&&!['approve','publish_now'].includes(x.action)&&!(x.action==='visual_instruction'&&!findJob(state,x.jobId)?.preview&&pendingVideos.has(x.jobId)));if(!item)return null;item.status='processing';item.startedAt=new Date().toISOString();return structuredClone(item);});if(!command)return;controlBusy=true;currentJobKey=command.jobId;currentControlKey=command.id;
   const progressChat=command.chatId||(state.jobs||[]).find(j=>j.id===command.jobId)?.chatId;
   if(progressChat)await typing(token,progressChat);
   if(progressChat)await send(token,progressChat,'Still working: '+command.action.replaceAll('_',' '));
@@ -1185,7 +1200,7 @@ async function processJob(token, chatId, input, state) {
 }
 
 async function processVideoQueue(state,token){
-  if(videoBusy||controlBusy||state.activeJob?.status==='running')return;videoBusy=true;let item;
+  if(videoBusy||controlBusy||fastBusy||state.activeJob?.status==='running')return;videoBusy=true;let item;
   const defaults={...state.preferences};
   try{item=await studio.claim();if(!item)return;state.preferences=sanitizePreferences(item.preset||{},defaults);await processJob(token,item.chatId,{...item.input,styleName:item.presetId},state);await studio.finish(item.id,null);}
   catch(e){if(item){await studio.finish(item.id,e.message);const failed=findJob(state,item.jobId||item.id);if(failed)await progressCards.update({chatId:item.chatId,job:failed,history:state.jobs}).catch(()=>{});}console.error('Video queue:',e.message);}
@@ -1237,12 +1252,14 @@ async function main() {
   state.bootstrapped=true;state.offset=Number(state.offset)||0;await saveState(state);
   const heartbeatTimer = setInterval(() => fs.writeFile(HEARTBEAT, new Date().toISOString()).catch(() => {}), 15_000);
   const maintenanceTimer=setInterval(()=>maintenance.tick().catch(e=>console.error('Maintenance:',e.message)),300000);await maintenance.tick().catch(e=>console.error('Maintenance:',e.message));
+  const fastTimer=setInterval(()=>processFastControls(state,token).catch(e=>console.error('Approval queue:',e.message)),1000);
   const controlTimer = setInterval(() => processControlQueue(state,token).catch(()=>{}), 3000);
   const videoTimer=setInterval(()=>processVideoQueue(state,token).catch(e=>console.error(e.message)),4000);
   const deliveryTimer=setInterval(()=>telegramDeliveries.processOne({send:r=>sendVideo(token,r.chatId,r.file,r.caption),notify:(r,text)=>send(token,r.chatId,text),onState:async r=>{const job=findJob(state,r.jobId);if(job&&(job.previewVersion||0)===r.version){job.delivery={id:r.id,status:r.status,kind:r.kind,version:r.version,error:r.error||null};await persistJob(state,job);if(r.status==='delivered')await dialogue.reviewDelivered(token,r,job).catch(e=>console.error('Review card:',e.message));}}}).catch(e=>console.error('Telegram delivery:',e.message)),5000);
   const publishingTimer=setInterval(()=>publishing.processOne({jobById:async id=>findJob(state,id),notify:async(p,text)=>{const job=findJob(state,p.jobId);if(job?.chatId)await send(token,job.chatId,text);}}).catch(e=>console.error('Publishing:',e.message)),15000);
   const bufferNotify=async(record,message)=>{const job=findJob(state,record.jobId);if(job?.chatId)await send(token,job.chatId,message);};
-  const bufferTimer=setInterval(async()=>{try{if((await studio.read()).publishingMode==='buffer'){await bufferPublisher.processOne({jobById:async id=>findJob(state,id),notify:bufferNotify});await bufferPublisher.poll({notify:bufferNotify});}}catch(e){console.error('Buffer publishing:',e.message);}},15000);
+  const bufferTimer=setInterval(async()=>{try{if((await studio.read()).publishingMode==='buffer'){await bufferPublisher.processOne({jobById:async id=>findJob(state,id),notify:bufferNotify});}}catch(e){console.error('Buffer publishing:',e.message);}},1500);
+  const bufferPollTimer=setInterval(()=>bufferPublisher.poll({notify:bufferNotify}).catch(e=>console.error('Buffer refresh:',e.message)),5000);
   const reminderTimer=setInterval(()=>processReminders(state,token).catch(e=>console.error('Reminder:',e.message)),60000);
   await fs.writeFile(HEARTBEAT, new Date().toISOString());
   await send(token, env.TELEGRAM_ALLOWED_USERS?.split(',')[0] || '', 'Local video editor is online. Send dashboard to see jobs, captions and video controls.').catch(e=>console.error('Startup notification:',e.message));
@@ -1344,7 +1361,7 @@ async function main() {
       } catch(e) {incomingError=e; console.error('Telegram message failed:',e.message); const chat=u.message?.chat?.id||u.callback_query?.message?.chat?.id; if(chat)await send(token,chat,`Request failed: ${e.message}. Attachment requests are retained; say “retry last screenshot” or check /dashboard.`).catch(()=>{}); }finally{await backlog.finish(u.update_id,incomingError);if(u.message&&configuredUsers.includes(String(u.message.from?.id)))await telegramInbox.finish(u.update_id,incomingError).catch(()=>{});}
     }
   }
-  clearInterval(heartbeatTimer); clearInterval(controlTimer);clearInterval(videoTimer);clearInterval(publishingTimer);clearInterval(reminderTimer);clearInterval(bufferTimer);clearInterval(maintenanceTimer);clearInterval(deliveryTimer);
+  clearInterval(fastTimer);clearInterval(bufferPollTimer);clearInterval(heartbeatTimer); clearInterval(controlTimer);clearInterval(videoTimer);clearInterval(publishingTimer);clearInterval(reminderTimer);clearInterval(bufferTimer);clearInterval(maintenanceTimer);clearInterval(deliveryTimer);
 }
 
 main().catch(e => { console.error(e.stack || e); process.exit(1); });

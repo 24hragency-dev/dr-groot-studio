@@ -51,6 +51,7 @@
   "local_video_pipeline/editor_quality.mjs",
   "local_video_pipeline/edit_evidence.mjs",
   "local_video_pipeline/edit_operations.mjs",
+  "local_video_pipeline/fast_controls.mjs",
   "local_video_pipeline/feature_catalog.mjs",
   "local_video_pipeline/finish_workspace.css",
   "local_video_pipeline/finish_workspace.js",

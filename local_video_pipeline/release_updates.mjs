@@ -3,7 +3,7 @@ import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {readJson,atomicJson} from './studio_store.mjs';
-export const releaseVersion='1.1.3';
+export const releaseVersion='1.1.4';
 export function newerVersion(candidate,current){const parse=v=>{const m=String(v).match(/^v?(\d+)\.(\d+)\.(\d+)$/);if(!m)throw Error('Release needs a stable major.minor.patch version');return m.slice(1).map(Number);};const a=parse(candidate),b=parse(current);for(let i=0;i<3;i++)if(a[i]!==b[i])return a[i]>b[i];return false;}
 const repoPattern=/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
 export function validateRelease(release,repository,current){
