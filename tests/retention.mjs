@@ -56,7 +56,7 @@ test('invalid or missing backup fails closed before local/native deletion or del
 });
 test('corrupt copy during automatic backup blocks every deletion',async t=>{
  const f=await fixture(t,{pid:true});await f.api.save(f.job.id,{backupBeforeDelete:true,backupFolder:f.backup});
- const copy=fs.copyFile;t.mock.method(fs,'copyFile',async(source,destination,flags)=>{assert(destination.startsWith(f.backup+path.sep));await copy(source,destination,flags);await fs.writeFile(destination,'corrupt');});
+ const copy=fs.copyFile;t.mock.method(fs,'copyFile',async(source,destination,flags)=>{const relative=path.relative(f.backup,destination);assert(relative&&!relative.startsWith('..')&&!path.isAbsolute(relative));await copy(source,destination,flags);await fs.writeFile(destination,'corrupt');});
  const result=await f.cleanup.sweep({apply:true});assert.match(result.jobs[0].errors[0].error,/verification failed/);assert.equal(result.files,0);assert(!f.calls.includes('DELETE'));await fs.access(f.source);await fs.access(f.native);
 });
 test('unavailable native API with required backup preserves local media too',async t=>{
