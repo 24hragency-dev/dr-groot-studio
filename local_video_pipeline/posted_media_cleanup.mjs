@@ -4,9 +4,9 @@ import {withRetentionLock,readRetention,exportRetentionMedia,verifyRetentionBack
 const media=/\.(?:mp4|mov|mkv|webm|avi|wav|mp3|m4a|aac|flac|ogg)$/i;
 const inside=(parent,file)=>{const rel=path.relative(parent,file);return !!rel&&!rel.startsWith('..'+path.sep)&&rel!=='..'&&!path.isAbsolute(rel);};
 export function fullyPublished(jobId,buffer=[],direct=[]){
- const b=buffer.filter(r=>r.jobId===jobId&&(r.status!=='cancelled'||r.targets?.some(t=>t.bufferPostId)));
+ const b=buffer.filter(r=>r.jobId===jobId&&(r.status!=='cancelled'||r.targets?.some(t=>t.bufferPostId||t.directRecordId)));
  const d=direct.filter(r=>r.jobId===jobId&&(r.status!=='cancelled'||r.externalId||r.attempts>0));
- return b.length+d.length>0&&b.every(r=>r.status==='published'&&r.targets?.length>0&&r.targets.every(t=>t.status==='published'&&!!t.bufferPostId))&&d.every(r=>r.status==='published'&&!!r.externalId);
+ return b.length+d.length>0&&b.every(r=>r.status==='published'&&r.targets?.length>0&&r.targets.every(t=>t.status==='published'&&(t.provider==='api'?!!t.externalId&&d.some(p=>p.id===t.directRecordId&&p.platform===t.service&&p.status==='published'&&p.externalId===t.externalId):!!t.bufferPostId)))&&d.every(r=>r.status==='published'&&!!r.externalId);
 }
 export function createPostedMediaCleanup(root,{fetchImpl=fetch}={}){
  root=path.resolve(root);

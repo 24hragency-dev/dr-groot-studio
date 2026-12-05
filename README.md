@@ -20,6 +20,9 @@ Progress shows ranges based on comparable completed jobs and says unknown when t
 ## Permanent dashboard shortcut
 An optional free GitHub Pages shortcut can point to the current authenticated Cloudflare address. It publishes only the protected URL and update time, requires existing GitHub repository access on the PC, and keeps the dashboard login enabled. The shortcut is a bookmark; the browser still opens the current tunnel hostname. A permanent tunnel hostname needs a domain and its account setup. This configuration is per-installation and is not bundled with friends' copies.
 
+## Mixed publishing connections
+In Accounts, choose Direct YouTube account for new approvals while Instagram and TikTok continue through Buffer. Existing accepted, scheduled or uncertain requests keep their original provider to prevent duplicates. Direct YouTube uploads use the connected channel and require the PC on at the posting time. Approval and two-hour spacing are shared across destinations; originals and finals are cleaned only after all real provider results confirm publication. Provider limits still apply.
+
 ## Release authenticity and compatibility
 GitHub releases include signed build provenance for the EXE and ZIP. Verify with gh attestation verify FILE --repo REPOSITORY. This proves the GitHub build identity; it is separate from Windows publisher trust. Windows Authenticode signing is supported when a trusted certificate is configured with repository secrets STUDIO_CODESIGN_PFX_BASE64 and STUDIO_CODESIGN_PASSWORD. Without one the release explicitly reports NotSigned. Setup checks do not disable Windows protections or create a self-signed trusted publisher.
 

@@ -45,6 +45,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Media workflow checks failed' }
           node tests/posting_gate.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Worker posting gate checks failed' }
+          node tests/hybrid_publishing.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Hybrid publishing checks failed' }
           node tests/stable_link.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Permanent shortcut checks failed' }
           node tests/recovery_cards.mjs

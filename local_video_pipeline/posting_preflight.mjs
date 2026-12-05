@@ -89,15 +89,16 @@ export function createPostingPreflight({folder,vault=createVault(folder),channel
       if (accountId && selected[0].accountId!==accountId) throw Error('The selected account changed. Refresh posting preflight.');
     }
     if (!selected.length) throw Error('The selected destination is not configured.');
-    const destinations=selected.map(d=>{
-      const a=d.account,secret=mode==='buffer'?credentials.buffer:a;
+    if(mode==='buffer'){const settings=await readJson(path.join(folder,'studio-data.json'),{}),pack=rows.filter(r=>r.jobId===jobId&&r.targets).at(-1);selected=selected.map(d=>{const target=pack?.targets?.find(t=>t.service===d.platform);const provider=target?target.provider||'buffer':d.platform==='youtube'&&settings.publishingRoutes?.youtube==='api'?'api':'buffer';return provider==='api'?{provider:'api',platform:d.platform,accountId:identity(d.platform,credentials.accounts?.[d.platform]),account:credentials.accounts?.[d.platform]||{}}:d;});}
+    const destinations=selected.map(d=>{const destinationMode=d.provider;
+      const a=d.account,secret=destinationMode==='buffer'?credentials.buffer:a;
       // Buffer channel metadata may carry actual expiry/connection evidence.
       // A Buffer key or verifiedAt alone cannot prove downstream account health.
-      const expires=timestamp(a.expiresAt),keyExpires=mode==='buffer'?timestamp(secret?.expiresAt):null;
+      const expires=timestamp(a.expiresAt),keyExpires=destinationMode==='buffer'?timestamp(secret?.expiresAt):null;
       const checks=[];
-      if (!(mode==='buffer'?secret?.apiKey:a.accessToken)) checks.push({code:'not_configured',action:`Connect ${mode==='buffer'?'Buffer':d.platform} in Accounts.`});
-      if (a.connected===false) checks.push({code:'disconnected',action:`Reconnect ${d.platform} in ${mode==='buffer'?'Buffer':'Accounts'}.`});
-      if (mode==='api'&&d.platform==='facebook'&&(!a.pageId||!a.pages?.some(p=>p.id===a.pageId&&p.accessToken))) checks.push({code:'page_required',action:'Select a Facebook Page with publishing authorization in Accounts.'});
+      if (!(destinationMode==='buffer'?secret?.apiKey:a.accessToken)) checks.push({code:'not_configured',action:`Connect ${destinationMode==='buffer'?'Buffer':d.platform} in Accounts.`});
+      if (a.connected===false) checks.push({code:'disconnected',action:`Reconnect ${d.platform} in ${destinationMode==='buffer'?'Buffer':'Accounts'}.`});
+      if (destinationMode==='api'&&d.platform==='facebook'&&(!a.pageId||!a.pages?.some(p=>p.id===a.pageId&&p.accessToken))) checks.push({code:'page_required',action:'Select a Facebook Page with publishing authorization in Accounts.'});
       if (expires!==null && expires<=now) checks.push({code:'expired',action:`Refresh or reconnect ${d.platform} authorization, then run preflight again.`});
       else if (expires!==null && expires<=Date.parse(slot?.at||iso(now))+60000) checks.push({code:'expires_before_slot',action:`Refresh ${d.platform} authorization before the posting slot, then run preflight again.`});
       if (keyExpires!==null&&keyExpires<=now) checks.push({code:'buffer_key_expired',action:'Reconnect the expired Buffer API authorization.'});
@@ -108,8 +109,8 @@ export function createPostingPreflight({folder,vault=createVault(folder),channel
       holds.push(...evidence(rows,d).filter(h=>!state.cleared?.[key(d)]?.evidence?.includes(h.signature)));
       const hold=holds.find(h=>!h.resetAt||timestamp(h.resetAt)===null||timestamp(h.resetAt)>now);
       if (hold) checks.push({code:'provider_limit',action:hold.resetAt?`Provider limit: wait until ${hold.resetAt}, then recheck. Manage any accepted post in the provider.`:'Provider reported a posting limit. Check the provider for its reset or allowance; reschedule any existing post there. Clear this hold only after confirming recovery.',sourceId:hold.sourceId||null,resetAt:hold.resetAt||null});
-      const configured=!!(mode==='buffer'?secret?.apiKey:a.accessToken);
-      return {provider:mode,platform:d.platform,accountId:d.accountId,configured,
+      const configured=!!(destinationMode==='buffer'?secret?.apiKey:a.accessToken);
+      return {provider:destinationMode,platform:d.platform,accountId:d.accountId,configured,
         connection:!configured?'not_configured':a.connected===false?'disconnected':'configured',
         externallyVerifiedAt:timestamp(a.verifiedAt)===null?null:iso(timestamp(a.verifiedAt)),
         expiresAt:expires===null?null:iso(expires),expiry:expires===null?'unknown':expires<=now?'expired':'known',
