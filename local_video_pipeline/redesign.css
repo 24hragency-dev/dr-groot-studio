@@ -171,3 +171,5 @@ body[data-review-tab="edit"] #finishWorkspace[data-tool-selected="false"] [data-
 .clip-schedule b{font-size:.82rem;margin-right:8px}.clip-schedule time{font-size:.84rem;color:#f0e4c7}
 .clip-schedule small{display:block;color:#b9b6ae;font-size:.75rem}
 @media(max-width:600px){.clip-schedule{padding:8px}.clip-schedule time{display:block}.clip-schedule b{font-size:.79rem}}
+
+.redesign-home[data-queue-filter=scheduled] .queue-summary{display:flex!important}.redesign-home[data-queue-filter=scheduled] .clip-thumbnail{align-self:start}
